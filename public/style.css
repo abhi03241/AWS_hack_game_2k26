@@ -34,8 +34,6 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Rajdhani:wght@400;500;600;700&display=swap');
-
 /* ============================================
    SCREENS
    ============================================ */
@@ -130,13 +128,15 @@ body {
 .camera-wrapper { position: relative; flex: 1; width: 100%; max-width: 100%; overflow: hidden; border-radius: 16px; background: #000; }
 .camera-wrapper video { width: 100%; height: 100%; object-fit: cover; transform: rotateY(180deg); }
 .camera-wrapper canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
-.crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none; z-index: 5; }
-.crosshair-ring { width: 80px; height: 80px; border: 3px solid var(--accent); border-radius: 50%; box-shadow: var(--glow), inset 0 0 20px rgba(0,255,255,0.2); animation: breathe 2s ease-in-out infinite; }
+.crosshair { position: absolute; top: 50%; left: 50%; width: 80px; height: 80px; transform: translate(-50%, -50%); pointer-events: none; z-index: 5; }
+.crosshair-ring { width: 100%; height: 100%; border: 3px solid var(--accent); border-radius: 50%; box-shadow: var(--glow), inset 0 0 20px rgba(0,255,255,0.2); animation: breathe 2s ease-in-out infinite; }
 .crosshair-center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 2px; height: 2px; background: var(--accent); box-shadow: var(--glow); }
 .crosshair-center::before, .crosshair-center::after { content: ''; position: absolute; background: var(--accent); box-shadow: var(--glow); }
 .crosshair-center::before { width: 2px; height: 16px; top: -20px; left: -1px; }
 .crosshair-center::after { width: 16px; height: 2px; top: -1px; left: -20px; }
-@keyframes breathe { 0%,100% { transform: translate(-50%, -50%) scale(1); opacity: 0.8; } 50% { transform: translate(-50%, -50%) scale(1.1); opacity: 1; } }
+@keyframes breathe { 0%,100% { transform: scale(1); opacity: 0.8; } 50% { transform: scale(1.1); opacity: 1; } }
+.crosshair.locked .crosshair-ring { border-color: var(--red); box-shadow: 0 0 25px var(--red), inset 0 0 20px rgba(255,51,102,.4); }
+.crosshair.locked .crosshair-center, .crosshair.locked .crosshair-center::before, .crosshair.locked .crosshair-center::after { background: var(--red); }
 
 .calibrate-info { padding: 20px; display: flex; flex-direction: column; gap: 16px; align-items: center; }
 .swatch-container { display: flex; flex-direction: column; align-items: center; gap: 8px; }
@@ -156,7 +156,15 @@ body {
 .fullscreen-video { transform: rotateY(180deg); }
 #game-crosshair { z-index: 10; }
 
-.hud-top { position: fixed; top: env(safe-area-inset-top); left: 0; right: 0; display: flex; justify-content: space-between; padding: 12px 16px; z-index: 20; pointer-events: none; }
+.hud-top { position: fixed; top: env(safe-area-inset-top); left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start; padding: 12px 16px; z-index: 20; pointer-events: none; gap: 16px; }
+
+.player-list { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; max-height: 200px; overflow-y: auto; min-width: 180px; backdrop-filter: blur(10px); pointer-events: auto; }
+.player-list div { display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: rgba(255,255,255,0.05); border-radius: 6px; margin-bottom: 4px; font-size: 0.8rem; }
+.player-list div:last-child { margin-bottom: 0; }
+.player-list span:first-child { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.player-list span:last-child { margin-left: auto; }
+
+#target-label { pointer-events: none; }
 .score-panel { display: flex; gap: 16px; pointer-events: auto; }
 .team-score { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 16px; backdrop-filter: blur(10px); display: flex; align-items: center; gap: 10px; min-width: 100px; }
 .team-score.red { border-color: var(--red); box-shadow: 0 0 15px rgba(255,51,102,0.2); }
@@ -279,7 +287,7 @@ body {
 /* ============================================
    AUDIO UNLOCK
    ============================================ */
-.audio-unlock { position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%); z-index: 200; background: var(--card); border: 2px solid var(--accent); border-radius: 50px; padding: 14px 28px; color: var(--accent); font-family: 'Orbitron'; font-weight: 700; font-size: 0.9rem; box-shadow: var(--glow); animation: pulse 2s ease-in-out infinite; }
+.audio-unlock { position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 200; background: var(--card); border: 2px solid var(--accent); border-radius: 50px; padding: 14px 28px; color: var(--accent); font-family: 'Orbitron'; font-weight: 700; font-size: 0.9rem; box-shadow: var(--glow); animation: pulse 2s ease-in-out infinite; }
 
 /* ============================================
    RESPONSIVE
