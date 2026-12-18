@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Colour Strike</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- LOBBY SCREEN -->
+  <div id="screen-lobby" class="screen active">
+    <div class="lobby-container">
+      <div class="logo">
+        <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="none" stroke="#00ffff" stroke-width="4"/><polygon points="50,15 85,75 15,75" fill="#00ffff"/></svg>
+        <h1>COLOUR STRIKE</h1>
+        <p class="tagline">AR Laser Tag • Colour Detection</p>
+      </div>
+      <form id="lobby-form">
+        <div class="input-group">
+          <label for="player-name">YOUR NAME</label>
+          <input type="text" id="player-name" maxlength="16" placeholder="PLAYER" required autocomplete="off">
+        </div>
+        <div class="input-group">
+          <label>SHIRT COLOUR</label>
+          <div id="colour-options" class="colour-grid"></div>
+          <input type="hidden" id="selected-colour" name="colour" required>
+        </div>
+        <button type="submit" class="btn btn-primary" id="join-btn">JOIN MATCH</button>
+      </form>
+      <div id="lobby-status" class="status"></div>
+    </div>
+  </div>
+
+  <!-- CALIBRATION SCREEN -->
+  <div id="screen-calibrate" class="screen">
+    <div class="calibrate-container">
+      <header class="hud-top">
+        <div class="team-badge" id="cal-team-badge">RED</div>
+        <h2>CALIBRATE</h2>
+        <button class="btn btn-ghost" id="cal-back-btn">BACK</button>
+      </header>
+      <div class="camera-wrapper">
+        <video id="cal-video" playsinline muted></video>
+        <canvas id="cal-overlay"></canvas>
+        <div class="crosshair"></div>
+      </div>
+      <div class="calibrate-info">
+        <div class="swatch-container">
+          <div class="swatch" id="cal-swatch"></div>
+          <div class="swatch-label">DETECTED</div>
+        </div>
+        <div class="match-bar">
+          <div class="match-bar-fill" id="cal-match-fill"></div>
+          <span class="match-bar-text" id="cal-match-text">0%</span>
+        </div>
+        <p class="hint">Point crosshair at your shirt, tap CALIBRATE</p>
+      </div>
+      <div class="calibrate-actions">
+        <button class="btn btn-secondary" id="recalibrate-btn">RECALIBRATE</button>
+        <button class="btn btn-primary" id="calibrate-confirm-btn">CONFIRM &amp; PLAY</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GAME HUD SCREEN -->
+  <div id="screen-game" class="screen">
+    <!-- Camera & Crosshair -->
+    <video id="game-video" playsinline muted class="fullscreen-video"></video>
+    <canvas id="game-overlay" class="fullscreen-canvas"></canvas>
+    <div class="crosshair" id="game-crosshair">
+      <div class="crosshair-ring"></div>
+      <div class="crosshair-center"></div>
+    </div>
+
+    <!-- Top HUD -->
+    <header class="hud-top">
+      <div class="score-panel" id="score-panel"></div>
+      <div class="kill-feed" id="kill-feed"></div>
+    </header>
+
+    <!-- Bottom HUD -->
+    <footer class="hud-bottom">
+      <div class="health-panel">
+        <div class="health-label">HEALTH</div>
+        <div class="health-bar-wrap">
+          <div class="health-bar" id="health-bar"></div>
+        </div>
+        <div class="health-value" id="health-value">100</div>
+      </div>
+      <div class="center-controls">
+        <div class="ammo-panel" id="ammo-panel">
+          <div class="ammo-label">AMMO</div>
+          <div class="ammo-count" id="ammo-count">30</div>
+          <div class="ammo-bar-wrap">
+            <div class="ammo-bar" id="ammo-bar"></div>
+          </div>
+        </div>
+        <button class="btn btn-fire" id="fire-btn" aria-label="Fire">
+          <span class="btn-text">FIRE</span>
+          <span class="btn-icon">◉</span>
+        </button>
+        <div class="powerup-panel" id="powerup-panel">
+          <div class="powerup-label">POWER-UP</div>
+          <div class="powerup-slot" id="powerup-slot">
+            <span class="powerup-empty">NONE</span>
+          </div>
+          <button class="btn btn-powerup" id="claim-powerup-btn" style="display:none">CLAIM</button>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Debug Overlay -->
+    <div class="debug-overlay" id="debug-overlay" style="display:none">
+      <div class="debug-header">
+        <span>DEBUG MODE</span>
+        <button class="btn btn-tiny" id="debug-close">×</button>
+      </div>
+      <div class="debug-content">
+        <div class="debug-section">
+          <h4>Sampled Region (60×60)</h4>
+          <canvas id="debug-sample" width="120" height="120"></canvas>
+        </div>
+        <div class="debug-section">
+          <h4>Colour Match %</h4>
+          <div id="debug-matches"></div>
+        </div>
+        <div class="debug-section">
+          <h4>Detected: <span id="debug-detected">—</span></h4>
+        </div>
+        <div class="debug-section">
+          <h4>Tolerance</h4>
+          <input type="range" id="debug-tolerance" min="5" max="50" value="20">
+          <span id="debug-tolerance-val">20</span>
+        </div>
+        <div class="debug-section">
+          <h4>Threshold</h4>
+          <input type="range" id="debug-threshold" min="10" max="60" value="30">
+          <span id="debug-threshold-val">30</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Damage Flash -->
+    <div class="damage-flash" id="damage-flash"></div>
+    <!-- Muzzle Flash -->
+    <div class="muzzle-flash" id="muzzle-flash"></div>
+  </div>
+
+  <!-- ELIMINATED SCREEN -->
+  <div id="screen-eliminated" class="screen">
+    <div class="eliminated-container">
+      <div class="eliminated-icon">☠</div>
+      <h1>ELIMINATED</h1>
+      <p id="eliminated-by">Killed by <strong>—</strong></p>
+      <div class="respawn-timer" id="respawn-timer">Respawning in 5s...</div>
+    </div>
+  </div>
+
+  <!-- RESULTS SCREEN -->
+  <div id="screen-results" class="screen">
+    <div class="results-container">
+      <div class="winner-banner" id="winner-banner">
+        <span class="winner-icon">★</span>
+        <h1 id="winner-text">VICTORY</h1>
+      </div>
+      <table class="leaderboard" id="leaderboard">
+        <thead><tr><th>RANK</th><th>PLAYER</th><th>KILLS</th><th>DEATHS</th><th>SCORE</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <button class="btn btn-primary" id="play-again-btn">PLAY AGAIN</button>
+    </div>
+  </div>
+
+  <!-- TEST MODE / DEBUG BUTTON (always visible in game) -->
+  <button class="btn btn-debug" id="debug-toggle" title="Debug Overlay">⚙</button>
+  <button class="btn btn-debug simulate-btn" id="simulate-hit-btn" title="Simulate Hit (Test Mode)">🎯</button>
+
+  <!-- Audio Context Unlock -->
+  <button class="audio-unlock" id="audio-unlock" style="display:none">Tap to enable audio</button>
+
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <script src="audio.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
