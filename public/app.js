@@ -1292,7 +1292,7 @@ function updateTimersUI() {
     if (currentRoomIsCommon) {
       els.stagingStatusTitle.textContent = 'WAITING FOR PLAYERS';
       els.stagingStatusSub.textContent = count < 2
-        ? 'Needs at least 2 players in Common Server — countdown starts automatically.'
+        ? 'Waiting for 1 more player in Common Server (or use Custom Room to start anytime).'
         : 'Starting countdown...';
       els.stagingCountdownVal.textContent = `${count}/10`;
     } else {

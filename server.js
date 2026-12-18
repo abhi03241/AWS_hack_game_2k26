@@ -482,6 +482,16 @@ function endGame(room, winner, reason = 'SCORE_LIMIT') {
   broadcastGameState(room);
   emitLobbyInfoToWatchers();
   console.log(`[MATCH:${room.code}] ended (${reason}), winner=${winner?.name || 'None'}`);
+
+  // Auto-recycle Common Server back to staging after 10s so new players never get stuck on 'ended'
+  if (room.isCommon) {
+    const seq = room.matchSeq;
+    setTimeout(() => {
+      if (room.matchSeq === seq && room.gameState.status === 'ended') {
+        resetGameToStaging(room);
+      }
+    }, 10000);
+  }
 }
 
 function resetGameToStaging(room) {
@@ -553,6 +563,15 @@ function removePlayerFromCurrentRoom(socket, reason = 'left') {
 }
 
 function addPlayerToRoom(socket, room, cleanName, colour) {
+  // If room was left in 'ended' state from a previous match, reset it to waiting before adding new player
+  if (room.gameState.status === 'ended') {
+    resetToWaiting(room);
+    io.to(room.code).emit('returnedToStaging', {
+      settings: room.settings,
+      hostId: room.hostId
+    });
+  }
+
   const playerId = generatePlayerId();
   const isFirstPlayer = Object.keys(room.players).length === 0;
 
@@ -725,6 +744,17 @@ io.on('connection', (socket) => {
     const player = room.players[socket.id];
     if (!player) return;
     player.ready = !player.ready;
+
+    // If all players (2+) in Common Server are ready during countdown, speed up start to 3s
+    const list = Object.values(room.players);
+    if (room.isCommon && list.length >= 2 && list.every(p => p.ready)) {
+      if (room.gameState.status === 'waiting' || (room.gameState.status === 'countdown' && room.gameState.countdownEndsAt - Date.now() > 3500)) {
+        room.gameState.status = 'waiting';
+        startCountdown(room, CONFIG.CUSTOM_COUNTDOWN_SEC);
+        return;
+      }
+    }
+
     broadcastGameState(room);
   });
 
