@@ -153,11 +153,19 @@ const AudioEngine = (() => {
     if (type === 'DOUBLE') {
       // Rising major chord
       [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => playTone(f, 0.2, 'sine', { gain: 0.2, attack: 0.01, release: 0.15 }), i * 60));
-    } else {
+    } else if (type === 'SHIELD') {
       // Shield - steady chord
       [440, 554, 659].forEach(f => playTone(f, 0.5, 'triangle', { gain: 0.15, attack: 0.05, decay: 0.1, sustain: 0.5, release: 0.2 }));
+    } else if (type === 'MEDKIT') {
+      [392, 523, 659, 784].forEach((f, i) => setTimeout(() => playTone(f, 0.16, 'sine', { gain: 0.18, attack: 0.01, release: 0.12 }), i * 55));
+    } else {
+      [330, 494, 740, 988].forEach((f, i) => setTimeout(() => playTone(f, 0.12, 'square', { gain: 0.14, attack: 0.002, release: 0.1 }), i * 45));
     }
     playNoise(0.2, { gain: 0.1, filterFreq: 3000, filterType: 'highpass' });
+  }
+
+  function playKillStreak() {
+    [660, 880, 1175].forEach((f, i) => setTimeout(() => playTone(f, 0.14, 'triangle', { gain: 0.22, attack: 0.005, release: 0.1 }), i * 65));
   }
 
   // Power-up expired
@@ -223,6 +231,7 @@ const AudioEngine = (() => {
     playShieldBlock,
     playDeath,
     playPowerUp,
+    playKillStreak,
     playPowerUpExpired,
     playReloadStart,
     playReloadComplete,
@@ -231,6 +240,7 @@ const AudioEngine = (() => {
     playVictory,
     playDefeat,
     playClick,
+    get unlocked() { return unlocked; },
     setMasterVolume: (v) => { if (gainNode.master) gainNode.master.gain.value = Math.max(0, Math.min(1, v)); }
   };
 })();

@@ -38,7 +38,8 @@ const CONFIG = {
   CUSTOM_COUNTDOWN_SEC: 3,
   POWERUP_SPAWN_INTERVAL: 30000,
   POWERUP_DURATION: 15000,
-  POWERUP_TYPES: ['DOUBLE', 'SHIELD'],
+  POWERUP_TYPES: ['DOUBLE', 'SHIELD', 'MEDKIT', 'RAPID'],
+  RAPID_FIRE_RATE_LIMIT: 150,
   MAX_PLAYERS: VALID_COLOURS.length
 };
 
@@ -176,6 +177,7 @@ function serializePlayers(room) {
     kills: p.kills,
     deaths: p.deaths,
     ready: p.ready,
+    killStreak: p.killStreak || 0,
     isHost: p.id === room.hostId,
     powerUp: p.powerUp
   }));
@@ -295,6 +297,7 @@ function resetPlayersForMatch(room) {
     p.reloading = false;
     p.kills = 0;
     p.deaths = 0;
+    p.killStreak = 0;
     p.score = 0;
     p.powerUp = null;
     p.lastShot = 0;
@@ -389,10 +392,17 @@ function handlePlayerDeath(room, victim, killer) {
 
   if (killer) {
     killer.kills++;
+    killer.killStreak = (killer.killStreak || 0) + 1;
     killer.score += 100;
     if (killer.powerUp?.type === 'DOUBLE') killer.score += 50;
     broadcastKillFeed(room, killer, victim);
+    const callout = killer.kills === 1 ? 'FIRST BLOOD'
+      : killer.killStreak === 2 ? 'DOUBLE KILL'
+      : killer.killStreak === 3 ? 'RAMPAGE'
+      : killer.killStreak >= 5 && killer.killStreak % 5 === 0 ? 'UNSTOPPABLE' : null;
+    if (callout) io.to(killer.socketId).emit('killStreak', { callout, streak: killer.killStreak });
   }
+  victim.killStreak = 0;
 
   io.to(victim.socketId).emit('playerDeath', {
     killedBy: killer ? killer.name : 'Unknown',
@@ -565,6 +575,7 @@ function addPlayerToRoom(socket, room, cleanName, colour) {
     kills: 0,
     deaths: 0,
     score: 0,
+    killStreak: 0,
     ready: false,
     powerUp: null,
     lastShot: 0,
@@ -752,7 +763,8 @@ io.on('connection', (socket) => {
     if (!shooter.alive) return;
 
     const now = Date.now();
-    if (now - shooter.lastShot < CONFIG.FIRE_RATE_LIMIT) return;
+    const shotLimit = shooter.powerUp?.type === 'RAPID' ? CONFIG.RAPID_FIRE_RATE_LIMIT : CONFIG.FIRE_RATE_LIMIT;
+    if (now - shooter.lastShot < shotLimit) return;
     shooter.lastShot = now;
 
     if (shooter.ammo <= 0) {
@@ -860,7 +872,13 @@ io.on('connection', (socket) => {
     }
 
     pu.claimedBy = player.id;
-    applyPowerUp(room, player, type);
+    if (type === 'MEDKIT') {
+      const previousHealth = player.health;
+      player.health = Math.min(CONFIG.MAX_HEALTH, player.health + 40);
+      io.to(player.socketId).emit('medkitApplied', { health: player.health, amount: player.health - previousHealth });
+    } else {
+      applyPowerUp(room, player, type);
+    }
     io.to(room.code).emit('powerUpClaimed', {
       playerId: player.id,
       playerName: player.name,

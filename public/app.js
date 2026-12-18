@@ -182,6 +182,7 @@ const els = {
   debugThreshold: document.getElementById('debug-threshold'),
   debugThresholdVal: document.getElementById('debug-threshold-val'),
   debugToggle: document.getElementById('debug-toggle'),
+  sensitivityBtn: document.getElementById('sensitivity-btn'),
   simulateHitBtn: document.getElementById('simulate-hit-btn'),
 
   // Eliminated & Results
@@ -865,6 +866,21 @@ function setupSockets() {
     }
   });
   socket.on('shieldBlocked', () => AudioEngine.playShieldBlock());
+  socket.on('medkitApplied', d => {
+    updateHealth(d.health);
+    AudioEngine.playPowerUp('MEDKIT');
+    toast(`MEDKIT +${d.amount} HP`);
+  });
+  socket.on('killStreak', d => {
+    const banner = document.getElementById('streak-banner');
+    if (!banner) return;
+    banner.textContent = d.callout;
+    banner.classList.remove('show');
+    void banner.offsetWidth;
+    banner.classList.add('show');
+    AudioEngine.playKillStreak();
+    setTimeout(() => banner.classList.remove('show'), 1900);
+  });
   socket.on('gameEnded', d => {
     clearRespawnTimer();
     showResults(d);
@@ -966,6 +982,7 @@ async function startGame() {
   if (gameRunning) return;
   gameRunning = true;
   showScreen('game');
+  requestLandscape();
   if (!gameEventsBound) {
     gameEventsBound = true;
     setupGameEvents();
@@ -983,6 +1000,26 @@ async function startGame() {
     console.error(e);
     toast('Camera unavailable — Test Mode (🎯) still works!');
   }
+}
+
+function requestLandscape() {
+  const refresh = () => {
+    const active = screens.game?.classList.contains('active');
+    const portrait = window.matchMedia('(orientation: portrait)').matches;
+    document.getElementById('landscape-overlay')?.classList.toggle('visible', !!active && portrait);
+  };
+  refresh();
+  if (!window.__colourStrikeOrientationBound) {
+    window.__colourStrikeOrientationBound = true;
+    window.addEventListener('orientationchange', refresh);
+    window.addEventListener('resize', refresh);
+  }
+  if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen().then(() => {
+      if (screen.orientation?.lock) screen.orientation.lock('landscape').catch(() => {});
+      refresh();
+    }).catch(() => {});
+  } else if (screen.orientation?.lock) screen.orientation.lock('landscape').catch(() => {});
 }
 
 function stopGameCameraOnly() {
@@ -1068,6 +1105,13 @@ function setupGameEvents() {
     debugMode = !debugMode;
     els.debugOverlay.style.display = debugMode ? 'flex' : 'none';
     els.debugToggle.textContent = debugMode ? '✕' : '⚙';
+  });
+  els.sensitivityBtn.addEventListener('click', () => {
+    const options = [12, 20, 28];
+    tolerance = options[(options.indexOf(tolerance) + 1) % options.length];
+    els.debugTolerance.value = tolerance;
+    els.debugToleranceVal.textContent = tolerance;
+    toast(`Colour lock sensitivity: ${tolerance}`);
   });
   els.debugClose.addEventListener('click', () => {
     debugMode = false;
@@ -1469,8 +1513,8 @@ function showPU(d) {
   if (puTimerInterval) clearInterval(puTimerInterval);
   els.powerupSlot.innerHTML = `
     <div class="powerup-active">
-      <span class="powerup-icon">${d.type === 'DOUBLE' ? '⚡' : '🛡'}</span>
-      <span class="powerup-name">${d.type === 'DOUBLE' ? 'DOUBLE DMG' : 'SHIELD'}</span>
+      <span class="powerup-icon">${({ DOUBLE: '⚡', SHIELD: '🛡', MEDKIT: '✚', RAPID: '»' })[d.type] || '✦'}</span>
+      <span class="powerup-name">${({ DOUBLE: 'DOUBLE DMG', SHIELD: 'SHIELD', MEDKIT: 'MEDKIT +40', RAPID: 'RAPID FIRE' })[d.type] || d.type}</span>
       <span class="powerup-timer" id="pu-timer">${Math.max(0, Math.ceil((d.expiresAt - Date.now()) / 1000))}s</span>
     </div>
   `;
@@ -1491,6 +1535,7 @@ function showPU(d) {
 }
 
 function activatePU(t, dur) {
+  if (t === 'MEDKIT') return;
   myState.powerUp = { type: t, expiresAt: Date.now() + dur };
   updatePowerUI(myState.powerUp);
   AudioEngine.playPowerUp(t);
@@ -1509,8 +1554,8 @@ function updatePowerUI(p) {
   const r = Math.max(0, Math.ceil((p.expiresAt - Date.now()) / 1000));
   els.powerupSlot.innerHTML = `
     <div class="powerup-active">
-      <span class="powerup-icon">${p.type === 'DOUBLE' ? '⚡' : '🛡'}</span>
-      <span class="powerup-name">${p.type === 'DOUBLE' ? 'DOUBLE DMG' : 'SHIELD'}</span>
+      <span class="powerup-icon">${({ DOUBLE: '⚡', SHIELD: '🛡', MEDKIT: '✚', RAPID: '»' })[p.type] || '✦'}</span>
+      <span class="powerup-name">${({ DOUBLE: 'DOUBLE DMG', SHIELD: 'SHIELD', MEDKIT: 'MEDKIT +40', RAPID: 'RAPID FIRE' })[p.type] || p.type}</span>
       <span class="powerup-timer">${r}s</span>
     </div>
   `;

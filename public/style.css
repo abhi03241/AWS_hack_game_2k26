@@ -1615,3 +1615,44 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+/* Active match orientation and streak callout */
+.landscape-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: #f4f8fa;
+  background: rgba(7, 12, 17, .94);
+  font-family: Orbitron, sans-serif;
+}
+.landscape-overlay.visible { display: flex; }
+.landscape-overlay small { color: #9aabb5; font: 600 14px Rajdhani, sans-serif; }
+.rotate-icon { color: #00e5ff; font: 700 46px Rajdhani, sans-serif; }
+.streak-banner {
+  position: fixed;
+  z-index: 80;
+  top: 34%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(.8);
+  opacity: 0;
+  pointer-events: none;
+  padding: 10px 24px;
+  border: 1px solid rgba(0, 229, 255, .8);
+  background: rgba(7, 16, 22, .82);
+  color: #fff;
+  font: 900 clamp(18px, 4vw, 34px) Orbitron, sans-serif;
+  letter-spacing: .12em;
+  text-shadow: 0 0 14px #00e5ff;
+}
+.streak-banner.show { animation: streak-pop 1.9s ease-out both; }
+@keyframes streak-pop {
+  0% { opacity: 0; transform: translate(-50%, -35%) scale(.8); }
+  15%, 75% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -65%) scale(1.05); }
+}

@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <!-- LOBBY SCREEN -->
@@ -243,6 +243,7 @@
             👥 <span id="players-count-badge">0</span>
           </button>
           <button type="button" class="btn btn-hud-icon" id="simulate-hit-btn" title="Simulate Hit (Test Mode)">🎯</button>
+          <button type="button" class="btn btn-hud-icon" id="sensitivity-btn" title="Cycle crosshair colour sensitivity">◎</button>
           <button type="button" class="btn btn-hud-icon" id="debug-toggle" title="Debug Overlay">⚙</button>
         </div>
       </div>
@@ -342,6 +343,11 @@
 
     <div class="damage-flash" id="damage-flash"></div>
     <div class="muzzle-flash" id="muzzle-flash"></div>
+    <div class="landscape-overlay" id="landscape-overlay" role="status" aria-live="polite">
+      <span class="rotate-icon">↻</span><strong>ROTATE PHONE TO LANDSCAPE</strong>
+      <small>Landscape view keeps the full arena visible</small>
+    </div>
+    <div class="streak-banner" id="streak-banner" aria-live="polite"></div>
   </div>
 
   <!-- ELIMINATED SCREEN -->
@@ -385,7 +391,7 @@
   <button class="audio-unlock" id="audio-unlock" style="display:none">🔊 Tap to enable audio</button>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="audio.js?v=3"></script>
-  <script src="app.js?v=3"></script>
+  <script src="audio.js?v=4"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>
