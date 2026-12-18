@@ -53,6 +53,12 @@ let myColour = null;
 let myCalibratedHSV = null;
 let currentRoomCode = null;
 let currentRoomIsCommon = true;
+let myHostId = null;
+let roomSettings = { matchDurationSec: 180, winScore: 10 };
+let countdownEndsAt = null;
+let matchEndsAt = null;
+let serverOffsetMs = 0;
+let tickerInterval = null;
 let players = {};
 let myState = { health: 100, ammo: 30, alive: true, powerUp: null, lastShot: 0, reloading: false };
 let gameState = { status: 'waiting', powerUp: null, winner: null };
@@ -74,6 +80,7 @@ let lobbySnapshot = {
 
 const screens = {
   lobby: document.getElementById('screen-lobby'),
+  staging: document.getElementById('screen-staging'),
   calibrate: document.getElementById('screen-calibrate'),
   game: document.getElementById('screen-game'),
   eliminated: document.getElementById('screen-eliminated'),
@@ -101,6 +108,28 @@ const els = {
   checkRoomBtn: document.getElementById('check-room-btn'),
   roomLookupStatus: document.getElementById('room-lookup-status'),
 
+  // Staging / Waiting Lobby
+  stagingRoomPill: document.getElementById('staging-room-pill'),
+  stagingRoomBadge: document.getElementById('staging-room-badge'),
+  stagingCopyTag: document.getElementById('staging-copy-tag'),
+  stagingWsDot: document.getElementById('staging-ws-dot'),
+  stagingLeaveBtn: document.getElementById('staging-leave-btn'),
+  stagingBanner: document.getElementById('staging-banner'),
+  stagingStatusTitle: document.getElementById('staging-status-title'),
+  stagingStatusSub: document.getElementById('staging-status-sub'),
+  stagingCountdownVal: document.getElementById('staging-countdown-val'),
+  stagingPlayerCount: document.getElementById('staging-player-count'),
+  stagingPlayerList: document.getElementById('staging-player-list'),
+  stagingHostTag: document.getElementById('staging-host-tag'),
+  durationPresets: document.getElementById('duration-presets'),
+  customTimeRow: document.getElementById('custom-time-row'),
+  customDurationInput: document.getElementById('custom-duration-input'),
+  setCustomDurationBtn: document.getElementById('set-custom-duration-btn'),
+  winscorePresets: document.getElementById('winscore-presets'),
+  stagingSettingsSummary: document.getElementById('staging-settings-summary'),
+  stagingReadyBtn: document.getElementById('staging-ready-btn'),
+  stagingStartBtn: document.getElementById('staging-start-btn'),
+
   // Calibration
   calVideo: document.getElementById('cal-video'),
   calOverlay: document.getElementById('cal-overlay'),
@@ -119,6 +148,7 @@ const els = {
   hudRoomBadge: document.getElementById('hud-room-badge'),
   hudCopyTag: document.getElementById('hud-copy-tag'),
   hudWsDot: document.getElementById('hud-ws-dot'),
+  hudMatchTimer: document.getElementById('hud-match-timer'),
   leaveRoomBtn: document.getElementById('leave-room-btn'),
   playersToggleBtn: document.getElementById('players-toggle-btn'),
   playersCountBadge: document.getElementById('players-count-badge'),
@@ -413,6 +443,7 @@ function initLobby() {
   els.checkRoomBtn.addEventListener('click', lookupCustomRoom);
 
   els.lobbyForm.addEventListener('submit', join);
+  initStagingEvents();
   els.calBackBtn.addEventListener('click', () => showScreen('lobby'));
   els.recalibrateBtn.addEventListener('click', () => { els.calibrateConfirmBtn.disabled = true; });
   els.calibrateConfirmBtn.addEventListener('click', confirmCal);
@@ -624,6 +655,7 @@ function setupSockets() {
   socket.on('connect', () => {
     console.log('[WS] connected', socket.id);
     if (els.hudWsDot) els.hudWsDot.classList.remove('offline');
+    if (els.stagingWsDot) els.stagingWsDot.classList.remove('offline');
 
     if (wasDisconnected && myPlayerId && currentRoomCode) {
       wasDisconnected = false;
@@ -653,14 +685,23 @@ function setupSockets() {
     myColour = d.colour;
     currentRoomCode = d.roomCode;
     currentRoomIsCommon = !!d.isCommon;
+    myHostId = d.hostId || null;
+    roomSettings = d.settings || { matchDurationSec: 180, winScore: 10 };
+    CONFIG.WIN_SCORE = roomSettings.winScore;
+    serverOffsetMs = d.serverNow ? d.serverNow - Date.now() : 0;
+    countdownEndsAt = d.countdownEndsAt || null;
+    matchEndsAt = d.matchEndsAt || null;
     myState = { health: CONFIG.MAX_HEALTH, ammo: CONFIG.MAX_AMMO, alive: true, powerUp: null, lastShot: 0, reloading: false };
 
     els.joinBtn.disabled = false;
-    els.lobbyStatus.textContent = 'Joined! Starting camera...';
+    els.lobbyStatus.textContent = 'Joined room!';
     els.lobbyStatus.className = 'status success';
 
-    els.hudRoomBadge.textContent = d.isCommon ? 'COMMON SERVER' : `ROOM: ${d.roomCode}`;
+    const roomLabel = d.isCommon ? 'COMMON SERVER' : `ROOM: ${d.roomCode}`;
+    els.hudRoomBadge.textContent = roomLabel;
     els.hudCopyTag.style.display = d.isCommon ? 'none' : 'inline-block';
+    els.stagingRoomBadge.textContent = roomLabel;
+    els.stagingCopyTag.textContent = d.isCommon ? 'COPY LINK' : 'COPY INVITE';
     els.resultsRoomInfo.textContent = d.isCommon ? 'COMMON SERVER' : `CUSTOM ROOM • ${d.roomCode}`;
     els.hudMyColour.textContent = `${d.colour.toUpperCase()}`;
     els.hudMyColour.style.color = COLOUR_PROFILES[d.colour]?.css || '#fff';
@@ -670,10 +711,65 @@ function setupSockets() {
     updatePowerUI(null);
     els.killFeed.innerHTML = '';
 
-    startGame();
-    if (!d.isCommon) {
-      setTimeout(() => toast(`Room ${d.roomCode} created — tap badge to invite friends!`), 400);
+    startTicker();
+
+    if (d.status === 'playing') {
+      startGame();
+    } else {
+      showScreen('staging');
+      if (!d.isCommon) {
+        setTimeout(() => toast(`Room ${d.roomCode} ready — share code with friends!`), 300);
+      }
     }
+  });
+
+  socket.on('matchCountdownStarted', d => {
+    countdownEndsAt = d.countdownEndsAt;
+    if (d.serverNow) serverOffsetMs = d.serverNow - Date.now();
+    gameState.status = 'countdown';
+    updateTimersUI();
+    AudioEngine.playClick();
+  });
+
+  socket.on('gameStarted', d => {
+    if (d?.settings) {
+      roomSettings = d.settings;
+      CONFIG.WIN_SCORE = roomSettings.winScore;
+    }
+    if (d?.serverNow) serverOffsetMs = d.serverNow - Date.now();
+    matchEndsAt = d?.matchEndsAt || null;
+    countdownEndsAt = null;
+    gameState.status = 'playing';
+    myState.health = CONFIG.MAX_HEALTH;
+    myState.ammo = CONFIG.MAX_AMMO;
+    myState.alive = true;
+    myState.powerUp = null;
+    myState.reloading = false;
+    updateHealth(CONFIG.MAX_HEALTH);
+    updateAmmo(CONFIG.MAX_AMMO);
+    updatePowerUI(null);
+    els.killFeed.innerHTML = '';
+    updateTimersUI();
+    startGame();
+  });
+
+  socket.on('returnedToStaging', d => {
+    clearRespawnTimer();
+    stopGameCameraOnly();
+    if (d?.settings) {
+      roomSettings = d.settings;
+      CONFIG.WIN_SCORE = roomSettings.winScore;
+    }
+    if (d?.hostId !== undefined) myHostId = d.hostId;
+    matchEndsAt = null;
+    countdownEndsAt = null;
+    gameState.status = 'waiting';
+    showScreen('staging');
+  });
+
+  socket.on('hostChanged', d => {
+    myHostId = d.hostId;
+    toast(d.hostId === myPlayerId ? 'You are now the Room Host!' : `New host: ${d.hostName}`);
   });
 
   socket.on('joinError', d => {
@@ -800,6 +896,7 @@ function setupSockets() {
     console.log('[WS] disconnect');
     wasDisconnected = true;
     if (els.hudWsDot) els.hudWsDot.classList.add('offline');
+    if (els.stagingWsDot) els.stagingWsDot.classList.add('offline');
     els.lobbyStatus.textContent = 'Connection lost — reconnecting...';
     els.lobbyStatus.className = 'status error';
   });
@@ -888,8 +985,7 @@ async function startGame() {
   }
 }
 
-function cleanupActiveGameUI() {
-  clearRespawnTimer();
+function stopGameCameraOnly() {
   gameRunning = false;
   if (animationFrame) { cancelAnimationFrame(animationFrame); animationFrame = null; }
   if (detectionFrame) { cancelAnimationFrame(detectionFrame); detectionFrame = null; }
@@ -898,9 +994,6 @@ function cleanupActiveGameUI() {
     gameStream = null;
   }
   els.gameVideo.srcObject = null;
-  myPlayerId = null;
-  currentRoomCode = null;
-  players = {};
   currentTarget = null;
   detectionHistory = [];
   clearCrosshairTarget();
@@ -909,6 +1002,18 @@ function cleanupActiveGameUI() {
   els.debugToggle.textContent = '⚙';
   playerListOpen = false;
   els.playerList.style.display = 'none';
+}
+
+function cleanupActiveGameUI() {
+  clearRespawnTimer();
+  stopTicker();
+  stopGameCameraOnly();
+  myPlayerId = null;
+  myHostId = null;
+  currentRoomCode = null;
+  countdownEndsAt = null;
+  matchEndsAt = null;
+  players = {};
   els.joinBtn.disabled = false;
   els.lobbyStatus.textContent = '';
 }
@@ -1064,9 +1169,179 @@ function fire() {
 /* ============================================
    HUD & STATE RENDERING
    ============================================ */
+function formatMMSS(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function startTicker() {
+  stopTicker();
+  updateTimersUI();
+  tickerInterval = setInterval(updateTimersUI, 250);
+}
+
+function stopTicker() {
+  if (tickerInterval) {
+    clearInterval(tickerInterval);
+    tickerInterval = null;
+  }
+}
+
+function updateTimersUI() {
+  const serverNow = Date.now() + serverOffsetMs;
+
+  if (gameState.status === 'countdown' && countdownEndsAt) {
+    const remSec = Math.max(0, Math.ceil((countdownEndsAt - serverNow) / 1000));
+    els.stagingBanner.classList.add('counting');
+    els.stagingStatusTitle.textContent = 'MATCH STARTING SOON';
+    els.stagingStatusSub.textContent = 'Get ready — camera will launch automatically!';
+    els.stagingCountdownVal.textContent = `${remSec}s`;
+  } else if (gameState.status === 'waiting') {
+    els.stagingBanner.classList.remove('counting');
+    const count = Object.keys(players).length;
+    if (currentRoomIsCommon) {
+      els.stagingStatusTitle.textContent = 'WAITING FOR PLAYERS';
+      els.stagingStatusSub.textContent = count < 2
+        ? 'Needs at least 2 players in Common Server — countdown starts automatically.'
+        : 'Starting countdown...';
+      els.stagingCountdownVal.textContent = `${count}/10`;
+    } else {
+      els.stagingStatusTitle.textContent = 'CUSTOM SQUAD LOBBY';
+      els.stagingStatusSub.textContent = myHostId === myPlayerId
+        ? 'Adjust match timer & click START MATCH when your friends are in.'
+        : 'Waiting for the Room Host to start the match...';
+      els.stagingCountdownVal.textContent = `${count}/10`;
+    }
+  }
+
+  if (els.hudMatchTimer) {
+    if (gameState.status === 'playing' && matchEndsAt) {
+      const remMs = Math.max(0, matchEndsAt - serverNow);
+      els.hudMatchTimer.textContent = `⏱ ${formatMMSS(remMs)}`;
+      els.hudMatchTimer.classList.toggle('low', remMs <= 30000);
+    } else {
+      els.hudMatchTimer.textContent = `⏱ ${formatMMSS(roomSettings.matchDurationSec * 1000)}`;
+      els.hudMatchTimer.classList.remove('low');
+    }
+  }
+}
+
+function initStagingEvents() {
+  els.stagingRoomPill.addEventListener('click', copyInviteLink);
+  els.stagingLeaveBtn.addEventListener('click', leaveCurrentRoom);
+  els.stagingReadyBtn.addEventListener('click', () => {
+    if (socket && socket.connected) socket.emit('toggleReady');
+  });
+  els.stagingStartBtn.addEventListener('click', () => {
+    if (socket && socket.connected) socket.emit('startMatchNow');
+  });
+
+  els.durationPresets.querySelectorAll('.setting-pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (currentRoomIsCommon || myHostId !== myPlayerId) return;
+      socket.emit('updateRoomSettings', { matchDurationSec: Number(btn.dataset.duration) });
+    });
+  });
+
+  els.setCustomDurationBtn.addEventListener('click', () => {
+    if (currentRoomIsCommon || myHostId !== myPlayerId) return;
+    const mins = parseInt(els.customDurationInput.value, 10);
+    if (!Number.isFinite(mins) || mins < 1 || mins > 30) {
+      toast('Enter 1 to 30 minutes');
+      return;
+    }
+    socket.emit('updateRoomSettings', { matchDurationSec: mins * 60 });
+    els.customDurationInput.value = '';
+  });
+
+  els.winscorePresets.querySelectorAll('.setting-pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (currentRoomIsCommon || myHostId !== myPlayerId) return;
+      socket.emit('updateRoomSettings', { winScore: Number(btn.dataset.win) });
+    });
+  });
+}
+
+function renderStaging(s) {
+  const isHost = !s.isCommon && s.hostId === myPlayerId;
+  const canEdit = isHost && s.status === 'waiting';
+
+  els.stagingPlayerCount.textContent = `${s.players.length}/10`;
+  els.stagingHostTag.textContent = s.isCommon ? 'PUBLIC RULES' : (isHost ? 'HOST CONTROLS' : 'HOST ONLY');
+
+  // Roster
+  els.stagingPlayerList.innerHTML = '';
+  s.players.forEach(p => {
+    const row = document.createElement('div');
+    row.className = 'staging-player-row' + (p.id === myPlayerId ? ' is-me' : '');
+    const colorCss = COLOUR_PROFILES[p.colour]?.css || '#fff';
+    row.innerHTML = `
+      <span class="player-row-dot" style="background:${colorCss}"></span>
+      <div>
+        <div class="staging-player-name">${escapeHtml(p.name)}${p.id === myPlayerId ? ' (You)' : ''}</div>
+        <div class="staging-player-colour">${p.colour}</div>
+      </div>
+      <div class="staging-badges">
+        ${p.isHost ? '<span class="badge-host">HOST</span>' : ''}
+        <span class="badge-ready ${p.ready ? 'ready' : ''}">${p.ready ? 'READY' : 'WAITING'}</span>
+      </div>
+    `;
+    els.stagingPlayerList.appendChild(row);
+  });
+
+  // Settings pills
+  const dur = s.settings?.matchDurationSec ?? 180;
+  const win = s.settings?.winScore ?? 10;
+
+  els.durationPresets.querySelectorAll('.setting-pill').forEach(btn => {
+    btn.classList.toggle('active', Number(btn.dataset.duration) === dur);
+    btn.disabled = !canEdit;
+  });
+  els.customDurationInput.disabled = !canEdit;
+  els.setCustomDurationBtn.disabled = !canEdit;
+  els.customTimeRow.style.display = s.isCommon ? 'none' : 'flex';
+
+  els.winscorePresets.querySelectorAll('.setting-pill').forEach(btn => {
+    btn.classList.toggle('active', Number(btn.dataset.win) === win);
+    btn.disabled = !canEdit;
+  });
+
+  const targetText = win > 0 ? `First to ${win} kills` : 'Time-only mode';
+  els.stagingSettingsSummary.textContent = `Duration: ${formatMMSS(dur * 1000)} • ${targetText}`;
+
+  // Ready & Start controls
+  const me = s.players.find(p => p.id === myPlayerId);
+  const amReady = !!me?.ready;
+  els.stagingReadyBtn.textContent = amReady ? '✓ READY' : 'READY UP';
+  els.stagingReadyBtn.classList.toggle('is-ready', amReady);
+
+  if (s.isCommon) {
+    els.stagingStartBtn.style.display = 'none';
+  } else {
+    els.stagingStartBtn.style.display = 'inline-flex';
+    els.stagingStartBtn.disabled = !isHost || s.status !== 'waiting';
+    els.stagingStartBtn.textContent = s.status === 'countdown'
+      ? 'STARTING...'
+      : (isHost ? 'START MATCH' : 'WAITING FOR HOST...');
+  }
+
+  updateTimersUI();
+}
+
 function updateState(s) {
   gameState.status = s.status;
   gameState.winner = s.winningTeam;
+  if (s.hostId !== undefined) myHostId = s.hostId;
+  if (s.settings) {
+    roomSettings = s.settings;
+    CONFIG.WIN_SCORE = roomSettings.winScore;
+  }
+  if (s.serverNow) serverOffsetMs = s.serverNow - Date.now();
+  countdownEndsAt = s.countdownEndsAt || null;
+  matchEndsAt = s.matchEndsAt || null;
+
   players = {};
   s.players.forEach(p => {
     players[p.id] = Object.assign({}, p);
@@ -1079,12 +1354,27 @@ function updateState(s) {
     }
   });
   els.playersCountBadge.textContent = s.players.length;
+
+  if (s.status === 'waiting' || s.status === 'countdown') {
+    if (gameRunning) stopGameCameraOnly();
+    renderStaging(s);
+    if (!screens.staging.classList.contains('active') && myPlayerId) {
+      showScreen('staging');
+    }
+  } else if (s.status === 'playing') {
+    if (!gameRunning && myPlayerId && !screens.eliminated.classList.contains('active')) {
+      startGame();
+    }
+  }
+
   renderScore(s);
   renderPlayerList(s);
+  updateTimersUI();
 }
 
 function renderScore(s) {
   els.scorePanel.innerHTML = '';
+  const targetSuffix = CONFIG.WIN_SCORE > 0 ? `/${CONFIG.WIN_SCORE}` : ' K';
   [...s.players]
     .sort((a, b) => (b.kills || 0) - (a.kills || 0))
     .slice(0, 4)
@@ -1094,7 +1384,7 @@ function renderScore(s) {
       const colorCss = COLOUR_PROFILES[p.colour]?.css || '#fff';
       d.innerHTML = `
         <span class="team-dot" style="background:${colorCss}"></span>
-        <span>${p.kills || 0}/${CONFIG.WIN_SCORE}</span>
+        <span>${p.kills || 0}${targetSuffix}</span>
       `;
       els.scorePanel.appendChild(d);
     });
@@ -1227,13 +1517,27 @@ function updatePowerUI(p) {
 }
 
 function showResults(d) {
+  stopGameCameraOnly();
   const w = d.winnerId === myPlayerId;
+  const reasonLabel = d.reason === 'TIME_UP' ? 'TIME UP' : `${d.winScore || CONFIG.WIN_SCORE} KILLS REACHED`;
   els.winnerText.textContent = w ? 'VICTORY' : 'DEFEAT';
   els.winnerSubtext.textContent = w
-    ? 'You dominated the arena!'
-    : `Winner: ${d.winnerName} (${d.winningTeam})`;
+    ? `${reasonLabel} • You dominated the arena!`
+    : `${reasonLabel} • Winner: ${d.winnerName} (${d.winningTeam || '-'})`;
   els.winnerBanner.className = 'winner-banner ' + (w ? 'win' : 'lose');
   w ? AudioEngine.playVictory() : AudioEngine.playDefeat();
+
+  const isCustomHost = !currentRoomIsCommon && myHostId === myPlayerId;
+  if (currentRoomIsCommon) {
+    els.playAgainBtn.disabled = false;
+    els.playAgainBtn.textContent = 'PLAY AGAIN';
+  } else if (isCustomHost) {
+    els.playAgainBtn.disabled = false;
+    els.playAgainBtn.textContent = 'BACK TO SQUAD LOBBY';
+  } else {
+    els.playAgainBtn.disabled = true;
+    els.playAgainBtn.textContent = 'WAITING FOR HOST...';
+  }
 
   els.leaderboard.innerHTML = '';
   [...d.players]

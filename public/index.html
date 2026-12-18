@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <!-- LOBBY SCREEN -->
@@ -100,6 +100,80 @@
     </div>
   </div>
 
+  <!-- STAGING / WAITING LOBBY SCREEN -->
+  <div id="screen-staging" class="screen">
+    <div class="bg-grid" aria-hidden="true"></div>
+    <div class="staging-container">
+      <header class="staging-header">
+        <button type="button" class="room-pill" id="staging-room-pill" title="Tap to copy invite link">
+          <span class="ws-dot" id="staging-ws-dot"></span>
+          <span id="staging-room-badge">ROOM: ------</span>
+          <span class="copy-tag" id="staging-copy-tag">COPY INVITE</span>
+        </button>
+        <button type="button" class="btn btn-hud-icon" id="staging-leave-btn">EXIT</button>
+      </header>
+
+      <div class="staging-banner" id="staging-banner">
+        <div class="staging-banner-text">
+          <h2 id="staging-status-title">WAITING FOR PLAYERS</h2>
+          <p id="staging-status-sub">Share the code or link so friends can join before the match starts.</p>
+        </div>
+        <div class="staging-countdown" id="staging-countdown-val">WAIT</div>
+      </div>
+
+      <div class="staging-grid">
+        <section class="staging-card">
+          <div class="staging-card-header">
+            <h3>SQUAD ROSTER</h3>
+            <span class="staging-count" id="staging-player-count">1/10</span>
+          </div>
+          <div class="staging-roster" id="staging-player-list"></div>
+        </section>
+
+        <section class="staging-card">
+          <div class="staging-card-header">
+            <h3>MATCH SETTINGS</h3>
+            <span class="staging-host-tag" id="staging-host-tag">HOST ONLY</span>
+          </div>
+
+          <div class="setting-block">
+            <label>MATCH DURATION</label>
+            <div class="setting-pills" id="duration-presets">
+              <button type="button" class="setting-pill" data-duration="120">2 MIN</button>
+              <button type="button" class="setting-pill active" data-duration="180">3 MIN</button>
+              <button type="button" class="setting-pill" data-duration="300">5 MIN</button>
+              <button type="button" class="setting-pill" data-duration="600">10 MIN</button>
+            </div>
+            <div class="custom-time-row" id="custom-time-row">
+              <input type="number" id="custom-duration-input" min="1" max="30" placeholder="Custom mins (1-30)">
+              <button type="button" class="btn btn-secondary btn-set-time" id="set-custom-duration-btn">SET</button>
+            </div>
+          </div>
+
+          <div class="setting-block">
+            <label>KILL LIMIT</label>
+            <div class="setting-pills" id="winscore-presets">
+              <button type="button" class="setting-pill" data-win="5">5</button>
+              <button type="button" class="setting-pill active" data-win="10">10</button>
+              <button type="button" class="setting-pill" data-win="15">15</button>
+              <button type="button" class="setting-pill" data-win="20">20</button>
+              <button type="button" class="setting-pill" data-win="0">TIME ONLY</button>
+            </div>
+          </div>
+
+          <div class="staging-settings-summary" id="staging-settings-summary">
+            Match: 3:00 • Target: 10 kills
+          </div>
+        </section>
+      </div>
+
+      <footer class="staging-actions">
+        <button type="button" class="btn btn-secondary" id="staging-ready-btn">READY UP</button>
+        <button type="button" class="btn btn-primary" id="staging-start-btn">START MATCH</button>
+      </footer>
+    </div>
+  </div>
+
   <!-- CALIBRATION SCREEN -->
   <div id="screen-calibrate" class="screen">
     <div class="calibrate-container">
@@ -159,7 +233,10 @@
           <button type="button" class="btn btn-hud-icon" id="leave-room-btn" title="Leave Arena">EXIT</button>
         </div>
 
-        <div class="score-panel" id="score-panel"></div>
+        <div class="hud-top-center">
+          <div class="match-timer-pill" id="hud-match-timer">⏱ 03:00</div>
+          <div class="score-panel" id="score-panel"></div>
+        </div>
 
         <div class="hud-top-right">
           <button type="button" class="btn btn-hud-icon" id="players-toggle-btn" title="Toggle Players">
@@ -308,7 +385,7 @@
   <button class="audio-unlock" id="audio-unlock" style="display:none">🔊 Tap to enable audio</button>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="audio.js?v=2"></script>
-  <script src="app.js?v=2"></script>
+  <script src="audio.js?v=3"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
