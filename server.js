@@ -1,5 +1,5 @@
 /**
- * Colour Strike - Multiplayer AR Laser Tag Server (Free-for-All)
+ * Colour Strike - Multiplayer AR Laser Tag Server (Free-for-All + Rooms)
  */
 
 const express = require('express');
@@ -14,22 +14,14 @@ const io = new Server(server, {
   cors: { origin: "*", methods: ["GET", "POST"] }
 });
 
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: 0 }));
 
-app.get('/health', (req, res) => {
-  res.json({ status: 'ok', players: Object.keys(players).length });
-});
+const VALID_COLOURS = [
+  'red', 'orange', 'yellow', 'green', 'cyan',
+  'blue', 'purple', 'pink', 'white', 'black'
+];
 
-const players = {};
-const playerIds = {};
-const gameState = {
-  status: 'waiting',
-  powerUp: null,
-  powerUpTimer: null,
-  spawnTimer: null,
-  winnerId: null,
-  winningTeam: null
-};
+const COMMON_ROOM_CODE = 'COMMON';
 
 const CONFIG = {
   MAX_HEALTH: 100,
@@ -42,19 +34,118 @@ const CONFIG = {
   POWERUP_SPAWN_INTERVAL: 30000,
   POWERUP_DURATION: 15000,
   POWERUP_TYPES: ['DOUBLE', 'SHIELD'],
-  MAX_PLAYERS: 20
+  MAX_PLAYERS: VALID_COLOURS.length
 };
 
-function generatePlayerId() {
-  return 'P' + Math.random().toString(36).substr(2, 6).toUpperCase();
+const rooms = new Map();
+const socketToRoom = new Map();
+
+function createRoomObject(code, isCommon = false, hostId = null) {
+  return {
+    code,
+    name: isCommon ? 'Common Arena' : `Room ${code}`,
+    isCommon,
+    hostId,
+    createdAt: Date.now(),
+    matchSeq: 0,
+    players: {},
+    playerIds: {},
+    gameState: {
+      status: 'waiting',
+      powerUp: null,
+      powerUpTimer: null,
+      spawnTimer: null,
+      winnerId: null,
+      winningTeam: null
+    }
+  };
 }
 
-function broadcastGameState() {
+// Always keep the common public arena available
+rooms.set(COMMON_ROOM_CODE, createRoomObject(COMMON_ROOM_CODE, true, null));
+
+function getOrCreateCommonRoom() {
+  if (!rooms.has(COMMON_ROOM_CODE)) {
+    rooms.set(COMMON_ROOM_CODE, createRoomObject(COMMON_ROOM_CODE, true, null));
+  }
+  return rooms.get(COMMON_ROOM_CODE);
+}
+
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  do {
+    code = '';
+    for (let i = 0; i < 6; i++) {
+      code += chars[Math.floor(Math.random() * chars.length)];
+    }
+  } while (code === COMMON_ROOM_CODE || rooms.has(code));
+  return code;
+}
+
+function generatePlayerId() {
+  return 'P' + Math.random().toString(36).substring(2, 8).toUpperCase();
+}
+
+function getRoomSummary(room) {
+  if (!room) return null;
+  const playerList = Object.values(room.players);
+  return {
+    exists: true,
+    code: room.code,
+    name: room.name,
+    isCommon: room.isCommon,
+    status: room.gameState.status,
+    playerCount: playerList.length,
+    maxPlayers: CONFIG.MAX_PLAYERS,
+    takenColours: playerList.map(p => p.colour)
+  };
+}
+
+function getLobbyPayload(requestedRoomCode) {
+  const commonRoom = getOrCreateCommonRoom();
+  const payload = {
+    common: getRoomSummary(commonRoom),
+    validColours: VALID_COLOURS,
+    room: null
+  };
+
+  if (requestedRoomCode) {
+    const cleanCode = String(requestedRoomCode).trim().toUpperCase();
+    if (cleanCode && cleanCode !== COMMON_ROOM_CODE) {
+      const target = rooms.get(cleanCode);
+      payload.room = target
+        ? getRoomSummary(target)
+        : { exists: false, code: cleanCode };
+    }
+  }
+  return payload;
+}
+
+function emitLobbyInfoToWatchers() {
+  const commonSummary = getRoomSummary(getOrCreateCommonRoom());
+  io.emit('commonRoomInfo', commonSummary);
+}
+
+app.get('/health', (req, res) => {
+  let totalPlayers = 0;
+  rooms.forEach(r => { totalPlayers += Object.keys(r.players).length; });
+  res.json({
+    status: 'ok',
+    players: totalPlayers,
+    rooms: rooms.size,
+    commonPlayers: Object.keys(getOrCreateCommonRoom().players).length
+  });
+});
+
+function broadcastGameState(room) {
   const state = {
-    status: gameState.status,
-    winningTeam: gameState.winningTeam,
-    winnerId: gameState.winnerId,
-    players: Object.values(players).map(p => ({
+    roomCode: room.code,
+    isCommon: room.isCommon,
+    status: room.gameState.status,
+    winningTeam: room.gameState.winningTeam,
+    winnerId: room.gameState.winnerId,
+    players: Object.values(room.players).map(p => ({
       id: p.id,
       name: p.name,
       colour: p.colour,
@@ -65,314 +156,580 @@ function broadcastGameState() {
       powerUp: p.powerUp
     }))
   };
-  io.emit('gameState', state);
+  io.to(room.code).emit('gameState', state);
 }
 
-function broadcastKillFeed(killer, victim) {
-  io.emit('killFeed', {
+function broadcastKillFeed(room, killer, victim) {
+  io.to(room.code).emit('killFeed', {
     killer: killer.name,
+    killerColour: killer.colour,
     victim: victim.name,
+    victimColour: victim.colour,
     weapon: 'LASER',
     timestamp: Date.now()
   });
 }
 
-function scheduleNextPowerUp(delay) {
-  if (gameState.spawnTimer) clearTimeout(gameState.spawnTimer);
-  gameState.spawnTimer = setTimeout(spawnPowerUp, delay);
+function clearRoomTimers(room) {
+  if (room.gameState.spawnTimer) {
+    clearTimeout(room.gameState.spawnTimer);
+    room.gameState.spawnTimer = null;
+  }
+  if (room.gameState.powerUpTimer) {
+    clearTimeout(room.gameState.powerUpTimer);
+    room.gameState.powerUpTimer = null;
+  }
 }
 
-function spawnPowerUp() {
-  if (gameState.status !== 'playing') return;
-  const type = CONFIG.POWERUP_TYPES[Math.floor(Math.random() * CONFIG.POWERUP_TYPES.length)];
-  const powerUpId = 'PU' + Math.random().toString(36).substr(2, 6).toUpperCase();
+function scheduleNextPowerUp(room, delay) {
+  if (room.gameState.spawnTimer) clearTimeout(room.gameState.spawnTimer);
+  const seq = room.matchSeq;
+  room.gameState.spawnTimer = setTimeout(() => {
+    if (room.matchSeq === seq) spawnPowerUp(room);
+  }, delay);
+}
 
-  gameState.powerUp = {
-    id: powerUpId, type,
+function spawnPowerUp(room) {
+  if (room.gameState.status !== 'playing') return;
+  if (Object.keys(room.players).length === 0) return;
+
+  const type = CONFIG.POWERUP_TYPES[Math.floor(Math.random() * CONFIG.POWERUP_TYPES.length)];
+  const powerUpId = 'PU' + Math.random().toString(36).substring(2, 8).toUpperCase();
+  const seq = room.matchSeq;
+
+  room.gameState.powerUp = {
+    id: powerUpId,
+    type,
     data: `COLOUR_STRIKE:POWERUP:${type}:${powerUpId}`,
     spawnedAt: Date.now(),
     expiresAt: Date.now() + CONFIG.POWERUP_DURATION,
     claimedBy: null
   };
 
-  io.emit('powerUpSpawned', {
-    type: gameState.powerUp.type,
-    powerUpId: gameState.powerUp.id,
-    data: gameState.powerUp.data,
-    expiresAt: gameState.powerUp.expiresAt
+  io.to(room.code).emit('powerUpSpawned', {
+    type: room.gameState.powerUp.type,
+    powerUpId: room.gameState.powerUp.id,
+    data: room.gameState.powerUp.data,
+    expiresAt: room.gameState.powerUp.expiresAt
   });
 
-  gameState.powerUpTimer = setTimeout(() => {
-    if (gameState.powerUp && !gameState.powerUp.claimedBy) {
-      const expiredType = gameState.powerUp.type;
-      gameState.powerUp = null;
-      io.emit('powerUpDespawned', { type: expiredType });
-      if (gameState.status === 'playing') {
-        scheduleNextPowerUp(CONFIG.POWERUP_SPAWN_INTERVAL);
+  room.gameState.powerUpTimer = setTimeout(() => {
+    if (room.matchSeq !== seq) return;
+    if (room.gameState.powerUp && room.gameState.powerUp.id === powerUpId && !room.gameState.powerUp.claimedBy) {
+      const expiredType = room.gameState.powerUp.type;
+      room.gameState.powerUp = null;
+      io.to(room.code).emit('powerUpDespawned', { type: expiredType });
+      if (room.gameState.status === 'playing') {
+        scheduleNextPowerUp(room, CONFIG.POWERUP_SPAWN_INTERVAL);
       }
     }
   }, CONFIG.POWERUP_DURATION);
 }
 
-function applyPowerUp(player, type) {
-  player.powerUp = { type, expiresAt: Date.now() + CONFIG.POWERUP_DURATION };
+function applyPowerUp(room, player, type) {
+  const puInstanceId = uuidv4();
+  player.powerUp = { id: puInstanceId, type, expiresAt: Date.now() + CONFIG.POWERUP_DURATION };
   io.to(player.socketId).emit('powerUpActivated', { type, duration: CONFIG.POWERUP_DURATION });
   setTimeout(() => {
-    if (players[player.socketId] && players[player.socketId].powerUp?.type === type) {
-      players[player.socketId].powerUp = null;
+    const current = room.players[player.socketId];
+    if (current && current.powerUp?.id === puInstanceId) {
+      current.powerUp = null;
       io.to(player.socketId).emit('powerUpExpired', { type });
+      broadcastGameState(room);
     }
   }, CONFIG.POWERUP_DURATION);
 }
 
-function startMatch() {
-  gameState.status = 'playing';
-  gameState.winningTeam = null;
-  gameState.winnerId = null;
-  gameState.powerUp = null;
-  if (gameState.powerUpTimer) { clearTimeout(gameState.powerUpTimer); gameState.powerUpTimer = null; }
-  scheduleNextPowerUp(10000);
-  io.emit('gameStarted');
-  console.log('[MATCH] started');
+function startMatch(room) {
+  room.matchSeq++;
+  room.gameState.status = 'playing';
+  room.gameState.winningTeam = null;
+  room.gameState.winnerId = null;
+  room.gameState.powerUp = null;
+  clearRoomTimers(room);
+  scheduleNextPowerUp(room, 10000);
+  io.to(room.code).emit('gameStarted');
+  console.log(`[MATCH:${room.code}] started`);
 }
 
-function resetToWaiting() {
-  gameState.status = 'waiting';
-  gameState.winningTeam = null;
-  gameState.winnerId = null;
-  gameState.powerUp = null;
-  if (gameState.spawnTimer) { clearTimeout(gameState.spawnTimer); gameState.spawnTimer = null; }
-  if (gameState.powerUpTimer) { clearTimeout(gameState.powerUpTimer); gameState.powerUpTimer = null; }
-  console.log('[MATCH] reset to waiting');
+function resetToWaiting(room) {
+  room.matchSeq++;
+  room.gameState.status = 'waiting';
+  room.gameState.winningTeam = null;
+  room.gameState.winnerId = null;
+  room.gameState.powerUp = null;
+  clearRoomTimers(room);
+  console.log(`[MATCH:${room.code}] reset to waiting`);
 }
 
-function handlePlayerDeath(victim, killer) {
+function handlePlayerDeath(room, victim, killer) {
   victim.alive = false;
   victim.health = 0;
   victim.deaths++;
+  victim.reloading = false;
 
   if (killer) {
     killer.kills++;
     killer.score += 100;
     if (killer.powerUp?.type === 'DOUBLE') killer.score += 50;
-    broadcastKillFeed(killer, victim);
+    broadcastKillFeed(room, killer, victim);
   }
 
-  io.to(victim.socketId).emit('playerDeath', { killedBy: killer ? killer.name : 'Unknown', respawnTime: CONFIG.RESPAWN_TIME });
-  if (killer) io.to(killer.socketId).emit('killConfirmed', { victim: victim.name });
+  io.to(victim.socketId).emit('playerDeath', {
+    killedBy: killer ? killer.name : 'Unknown',
+    killedByColour: killer ? killer.colour : null,
+    respawnTime: CONFIG.RESPAWN_TIME
+  });
+  if (killer) {
+    io.to(killer.socketId).emit('killConfirmed', { victim: victim.name });
+  }
 
-  broadcastGameState();
+  broadcastGameState(room);
 
   if (killer && killer.kills >= CONFIG.WIN_SCORE) {
-    endGame(killer);
+    endGame(room, killer);
     return;
   }
 
+  const seq = room.matchSeq;
   setTimeout(() => {
-    if (players[victim.socketId] && gameState.status === 'playing') respawnPlayer(victim);
+    if (room.matchSeq === seq && room.players[victim.socketId] && room.gameState.status === 'playing') {
+      respawnPlayer(room, room.players[victim.socketId]);
+    }
   }, CONFIG.RESPAWN_TIME);
 }
 
-function respawnPlayer(player) {
+function respawnPlayer(room, player) {
   player.health = CONFIG.MAX_HEALTH;
   player.alive = true;
   player.ammo = CONFIG.AMMO_CAPACITY;
+  player.reloading = false;
   player.powerUp = null;
   player.lastShot = 0;
   io.to(player.socketId).emit('playerRespawned', { health: player.health, ammo: player.ammo });
-  broadcastGameState();
+  broadcastGameState(room);
 }
 
-function endGame(winner) {
-  if (gameState.status !== 'playing') return;
-  gameState.status = 'ended';
-  gameState.winnerId = winner.id;
-  gameState.winningTeam = winner.colour;
+function endGame(room, winner) {
+  if (room.gameState.status !== 'playing') return;
+  room.gameState.status = 'ended';
+  room.gameState.winnerId = winner.id;
+  room.gameState.winningTeam = winner.colour;
 
-  if (gameState.spawnTimer) { clearTimeout(gameState.spawnTimer); gameState.spawnTimer = null; }
-  if (gameState.powerUpTimer) { clearTimeout(gameState.powerUpTimer); gameState.powerUpTimer = null; }
-  gameState.powerUp = null;
+  clearRoomTimers(room);
+  room.gameState.powerUp = null;
 
-  io.emit('gameEnded', {
+  io.to(room.code).emit('gameEnded', {
+    roomCode: room.code,
     winnerId: winner.id,
     winnerName: winner.name,
     winningTeam: winner.colour,
-    players: Object.values(players).map(p => ({ id: p.id, name: p.name, colour: p.colour, kills: p.kills, deaths: p.deaths, score: p.score }))
+    players: Object.values(room.players).map(p => ({
+      id: p.id,
+      name: p.name,
+      colour: p.colour,
+      kills: p.kills,
+      deaths: p.deaths,
+      score: p.score
+    }))
   });
 
-  broadcastGameState();
-  console.log(`[MATCH] ended, winner=${winner.name} (${winner.id})`);
+  broadcastGameState(room);
+  console.log(`[MATCH:${room.code}] ended, winner=${winner.name} (${winner.id})`);
 }
 
-function resetGame() {
-  Object.values(players).forEach(p => {
-    p.health = CONFIG.MAX_HEALTH; p.alive = true; p.ammo = CONFIG.AMMO_CAPACITY;
-    p.kills = 0; p.deaths = 0; p.score = 0; p.powerUp = null; p.lastShot = 0;
+function resetGame(room) {
+  Object.values(room.players).forEach(p => {
+    p.health = CONFIG.MAX_HEALTH;
+    p.alive = true;
+    p.ammo = CONFIG.AMMO_CAPACITY;
+    p.reloading = false;
+    p.kills = 0;
+    p.deaths = 0;
+    p.score = 0;
+    p.powerUp = null;
+    p.lastShot = 0;
     io.to(p.socketId).emit('gameReset', { health: p.health, ammo: p.ammo });
   });
 
-  startMatch();
-  broadcastGameState();
+  startMatch(room);
+  broadcastGameState(room);
+}
+
+function removePlayerFromCurrentRoom(socket, reason = 'left') {
+  const roomCode = socketToRoom.get(socket.id);
+  if (!roomCode) return;
+
+  const room = rooms.get(roomCode);
+  socketToRoom.delete(socket.id);
+  socket.leave(roomCode);
+
+  if (!room) return;
+  const player = room.players[socket.id];
+  if (!player) return;
+
+  console.log(`[${reason.toUpperCase()}:${room.code}] ${player.name} (${player.id})`);
+  delete room.playerIds[player.id];
+  delete room.players[socket.id];
+
+  const remainingCount = Object.keys(room.players).length;
+  io.to(room.code).emit('playerLeft', {
+    id: player.id,
+    name: player.name,
+    colour: player.colour,
+    playerCount: remainingCount
+  });
+
+  if (remainingCount === 0) {
+    clearRoomTimers(room);
+    if (room.isCommon) {
+      resetToWaiting(room);
+    } else {
+      rooms.delete(room.code);
+      console.log(`[ROOM_DELETED] ${room.code}`);
+    }
+  } else {
+    broadcastGameState(room);
+  }
+
+  emitLobbyInfoToWatchers();
+}
+
+function addPlayerToRoom(socket, room, cleanName, colour) {
+  const playerId = generatePlayerId();
+
+  const player = {
+    socketId: socket.id,
+    id: playerId,
+    name: cleanName,
+    colour,
+    health: CONFIG.MAX_HEALTH,
+    maxHealth: CONFIG.MAX_HEALTH,
+    alive: true,
+    ammo: CONFIG.AMMO_CAPACITY,
+    maxAmmo: CONFIG.AMMO_CAPACITY,
+    reloading: false,
+    kills: 0,
+    deaths: 0,
+    score: 0,
+    powerUp: null,
+    lastShot: 0,
+    joinedAt: Date.now()
+  };
+
+  room.players[socket.id] = player;
+  room.playerIds[playerId] = socket.id;
+  socketToRoom.set(socket.id, room.code);
+  socket.join(room.code);
+
+  socket.emit('joinedLobby', {
+    playerId,
+    name: player.name,
+    colour: player.colour,
+    roomCode: room.code,
+    roomName: room.name,
+    isCommon: room.isCommon,
+    isHost: room.hostId === socket.id,
+    config: {
+      maxHealth: CONFIG.MAX_HEALTH,
+      damagePerHit: CONFIG.DAMAGE_PER_HIT,
+      ammoCapacity: CONFIG.AMMO_CAPACITY,
+      reloadTime: CONFIG.RELOAD_TIME,
+      fireRateLimit: CONFIG.FIRE_RATE_LIMIT,
+      respawnTime: CONFIG.RESPAWN_TIME,
+      winScore: CONFIG.WIN_SCORE
+    }
+  });
+
+  io.to(room.code).emit('playerJoined', {
+    id: player.id,
+    name: player.name,
+    colour: player.colour,
+    playerCount: Object.keys(room.players).length
+  });
+
+  if (room.gameState.status === 'waiting') {
+    startMatch(room);
+  }
+
+  if (room.gameState.powerUp && !room.gameState.powerUp.claimedBy) {
+    socket.emit('powerUpSpawned', {
+      type: room.gameState.powerUp.type,
+      powerUpId: room.gameState.powerUp.id,
+      data: room.gameState.powerUp.data,
+      expiresAt: room.gameState.powerUp.expiresAt
+    });
+  }
+
+  broadcastGameState(room);
+  emitLobbyInfoToWatchers();
+  console.log(`[JOINED:${room.code}] ${player.name} (${player.id}) colour=${player.colour} total=${Object.keys(room.players).length}`);
 }
 
 io.on('connection', (socket) => {
   console.log(`[CONNECT] ${socket.id}`);
 
-  socket.emit('gameState', {
-    status: gameState.status, winningTeam: gameState.winningTeam, winnerId: gameState.winnerId,
-    players: Object.values(players).map(p => ({ id: p.id, name: p.name, colour: p.colour, health: p.health, alive: p.alive, score: p.score, kills: p.kills, powerUp: p.powerUp }))
+  // Send initial lobby snapshot (common arena status + valid colours)
+  socket.emit('lobbyInfo', getLobbyPayload());
+
+  socket.on('getLobbyInfo', (data = {}) => {
+    socket.emit('lobbyInfo', getLobbyPayload(data?.roomCode));
   });
 
-  if (gameState.powerUp && !gameState.powerUp.claimedBy) {
-    socket.emit('powerUpSpawned', { type: gameState.powerUp.type, powerUpId: gameState.powerUp.id, data: gameState.powerUp.data, expiresAt: gameState.powerUp.expiresAt });
-  }
-
-  socket.on('joinLobby', ({ name, colour }) => {
-    console.log(`[JOIN_LOBBY] name=${name} colour=${colour} socket=${socket.id}`);
-
-    if (players[socket.id]) {
-      console.log('[JOIN_REJECT] already joined');
-      return;
+  socket.on('createRoom', ({ name, colour } = {}) => {
+    console.log(`[CREATE_ROOM] name=${name} colour=${colour} socket=${socket.id}`);
+    if (socketToRoom.has(socket.id)) {
+      removePlayerFromCurrentRoom(socket, 'switch');
     }
 
-    if (Object.keys(players).length >= CONFIG.MAX_PLAYERS) {
-      socket.emit('joinError', { message: 'Server full! Max 20 players.' });
-      return;
-    }
-
-    const validColours = ['red', 'green', 'blue', 'white'];
-    if (!validColours.includes(colour)) {
-      console.log('[JOIN_REJECT] invalid colour');
-      socket.emit('joinError', { message: 'Invalid colour' });
-      return;
-    }
-
-    const colourTaken = Object.values(players).some(p => p.colour === colour);
-    if (colourTaken) {
-      console.log(`[JOIN_REJECT] colour taken: ${colour}`);
-      socket.emit('joinError', { message: `${colour} already taken, pick another` });
+    if (!VALID_COLOURS.includes(colour)) {
+      socket.emit('joinError', { message: 'Invalid colour selected.' });
       return;
     }
 
     const cleanName = String(name || '').trim().substring(0, 16) || 'Player';
-    const playerId = generatePlayerId();
+    const roomCode = generateRoomCode();
+    const room = createRoomObject(roomCode, false, socket.id);
+    rooms.set(roomCode, room);
 
-    const player = {
-      socketId: socket.id, id: playerId, name: cleanName,
-      colour: colour, health: CONFIG.MAX_HEALTH, maxHealth: CONFIG.MAX_HEALTH,
-      alive: true, ammo: CONFIG.AMMO_CAPACITY, maxAmmo: CONFIG.AMMO_CAPACITY,
-      kills: 0, deaths: 0, score: 0, powerUp: null, lastShot: 0, joinedAt: Date.now()
-    };
-
-    players[socket.id] = player;
-    playerIds[playerId] = socket.id;
-
-    socket.emit('joinedLobby', { playerId, name: player.name, colour: player.colour, config: { maxHealth: CONFIG.MAX_HEALTH, damagePerHit: CONFIG.DAMAGE_PER_HIT, ammoCapacity: CONFIG.AMMO_CAPACITY, reloadTime: CONFIG.RELOAD_TIME, fireRateLimit: CONFIG.FIRE_RATE_LIMIT, respawnTime: CONFIG.RESPAWN_TIME, winScore: CONFIG.WIN_SCORE } });
-
-    io.emit('playerJoined', { id: player.id, name: player.name, colour: player.colour, playerCount: Object.keys(players).length });
-
-    if (gameState.status === 'waiting') {
-      startMatch();
-    }
-
-    broadcastGameState();
-    console.log(`[JOINED] ${player.name} (${player.id}) colour=${player.colour} total=${Object.keys(players).length}`);
+    addPlayerToRoom(socket, room, cleanName, colour);
   });
 
-  socket.on('fire', ({ targetPlayerId }) => {
-    const shooter = players[socket.id];
-    if (!shooter) return;
-    console.log(`[FIRE] shooter=${shooter.id} target=${targetPlayerId} status=${gameState.status} alive=${shooter.alive} ammo=${shooter.ammo} lastShot=${Date.now()-shooter.lastShot}ms`);
+  socket.on('joinLobby', ({ name, colour, roomCode } = {}) => {
+    const targetCode = String(roomCode || COMMON_ROOM_CODE).trim().toUpperCase() || COMMON_ROOM_CODE;
+    console.log(`[JOIN_LOBBY] room=${targetCode} name=${name} colour=${colour} socket=${socket.id}`);
 
-    if (gameState.status !== 'playing') { console.log('[FIRE_REJECT] match not started'); return; }
-    if (!shooter.alive) { console.log('[FIRE_REJECT] shooter dead'); return; }
+    if (socketToRoom.has(socket.id)) {
+      removePlayerFromCurrentRoom(socket, 'switch');
+    }
+
+    const room = targetCode === COMMON_ROOM_CODE
+      ? getOrCreateCommonRoom()
+      : rooms.get(targetCode);
+
+    if (!room) {
+      socket.emit('joinError', { message: `Room "${targetCode}" not found. Check the code or create one.` });
+      return;
+    }
+
+    if (Object.keys(room.players).length >= CONFIG.MAX_PLAYERS) {
+      socket.emit('joinError', { message: `${room.name} is full (max ${CONFIG.MAX_PLAYERS} players).` });
+      return;
+    }
+
+    if (!VALID_COLOURS.includes(colour)) {
+      socket.emit('joinError', { message: 'Invalid colour selected.' });
+      return;
+    }
+
+    const colourTaken = Object.values(room.players).some(p => p.colour === colour);
+    if (colourTaken) {
+      socket.emit('joinError', { message: `${colour.toUpperCase()} is already taken in ${room.name}. Pick another colour.` });
+      return;
+    }
+
+    const cleanName = String(name || '').trim().substring(0, 16) || 'Player';
+    addPlayerToRoom(socket, room, cleanName, colour);
+  });
+
+  socket.on('leaveRoom', () => {
+    removePlayerFromCurrentRoom(socket, 'leave');
+    socket.emit('leftRoom', getLobbyPayload());
+  });
+
+  socket.on('fire', ({ targetPlayerId } = {}) => {
+    const roomCode = socketToRoom.get(socket.id);
+    const room = roomCode ? rooms.get(roomCode) : null;
+    if (!room) return;
+
+    const shooter = room.players[socket.id];
+    if (!shooter) return;
+
+    if (room.gameState.status !== 'playing') return;
+    if (!shooter.alive) return;
 
     const now = Date.now();
-    if (now - shooter.lastShot < CONFIG.FIRE_RATE_LIMIT) { console.log('[FIRE_REJECT] cooldown'); return; }
+    if (now - shooter.lastShot < CONFIG.FIRE_RATE_LIMIT) return;
     shooter.lastShot = now;
 
-    if (shooter.ammo <= 0) { socket.emit('emptyMagazine'); return; }
+    if (shooter.ammo <= 0) {
+      socket.emit('emptyMagazine');
+      return;
+    }
     shooter.ammo--;
 
-    const targetSocketId = playerIds[targetPlayerId];
-    if (!targetSocketId) { console.log('[FIRE_REJECT] target not found'); socket.emit('hitResult', { success: false, reason: 'Invalid target' }); return; }
+    const targetSocketId = room.playerIds[targetPlayerId];
+    if (!targetSocketId) {
+      socket.emit('hitResult', { success: false, reason: 'No target locked' });
+      socket.emit('ammoUpdate', { ammo: shooter.ammo });
+      return;
+    }
 
-    const target = players[targetSocketId];
-    if (!target || !target.alive) { console.log('[FIRE_REJECT] target dead'); socket.emit('hitResult', { success: false, reason: 'Target already eliminated' }); return; }
-    if (target.socketId === shooter.socketId) { console.log('[FIRE_REJECT] self'); socket.emit('hitResult', { success: false, reason: 'Cannot shoot yourself' }); return; }
+    const target = room.players[targetSocketId];
+    if (!target || !target.alive) {
+      socket.emit('hitResult', { success: false, reason: 'Target already eliminated' });
+      socket.emit('ammoUpdate', { ammo: shooter.ammo });
+      return;
+    }
+    if (target.socketId === shooter.socketId) {
+      socket.emit('hitResult', { success: false, reason: 'Cannot shoot yourself' });
+      socket.emit('ammoUpdate', { ammo: shooter.ammo });
+      return;
+    }
 
     let damage = CONFIG.DAMAGE_PER_HIT;
     if (shooter.powerUp?.type === 'DOUBLE') damage *= 2;
 
     if (target.powerUp?.type === 'SHIELD') {
-      console.log('[FIRE_RESULT] blocked by shield');
       socket.emit('hitResult', { success: true, blocked: true, targetId: target.id });
       io.to(target.socketId).emit('shieldBlocked', { from: shooter.name });
+      socket.emit('ammoUpdate', { ammo: shooter.ammo });
       return;
     }
 
     target.health = Math.max(0, target.health - damage);
-    console.log(`[FIRE_APPLIED] target=${target.id} damage=${damage} health=${target.health}`);
 
-    socket.emit('hitResult', { success: true, targetId: target.id, targetName: target.name, damage, targetHealth: target.health, killed: target.health <= 0 });
-    io.to(target.socketId).emit('playerHit', { damage, health: target.health, from: shooter.name, fromColour: shooter.colour });
+    socket.emit('hitResult', {
+      success: true,
+      targetId: target.id,
+      targetName: target.name,
+      damage,
+      targetHealth: target.health,
+      killed: target.health <= 0
+    });
+    io.to(target.socketId).emit('playerHit', {
+      damage,
+      health: target.health,
+      from: shooter.name,
+      fromColour: shooter.colour
+    });
 
-    if (target.health <= 0) handlePlayerDeath(target, shooter);
-    else broadcastGameState();
+    if (target.health <= 0) {
+      handlePlayerDeath(room, target, shooter);
+    } else {
+      broadcastGameState(room);
+    }
 
     socket.emit('ammoUpdate', { ammo: shooter.ammo });
   });
 
   socket.on('reload', () => {
-    const player = players[socket.id];
-    if (!player || !player.alive || player.ammo >= player.maxAmmo) return;
+    const roomCode = socketToRoom.get(socket.id);
+    const room = roomCode ? rooms.get(roomCode) : null;
+    if (!room) return;
+
+    const player = room.players[socket.id];
+    if (!player || !player.alive || player.ammo >= player.maxAmmo || player.reloading) return;
+
+    player.reloading = true;
+    const seq = room.matchSeq;
     socket.emit('reloading', { reloadTime: CONFIG.RELOAD_TIME });
-    setTimeout(() => { if (players[socket.id] && players[socket.id].alive) { players[socket.id].ammo = players[socket.id].maxAmmo; socket.emit('ammoUpdate', { ammo: players[socket.id].ammo }); } }, CONFIG.RELOAD_TIME);
+    setTimeout(() => {
+      const current = room.players[socket.id];
+      if (room.matchSeq === seq && current && current.alive && current.reloading) {
+        current.reloading = false;
+        current.ammo = current.maxAmmo;
+        socket.emit('ammoUpdate', { ammo: current.ammo });
+      }
+    }, CONFIG.RELOAD_TIME);
   });
 
-  socket.on('claimPowerUp', ({ powerUpId, type }) => {
-    const player = players[socket.id];
-    if (!player || !player.alive) return;
-    if (!gameState.powerUp || gameState.powerUp.claimedBy) { socket.emit('powerUpClaimResult', { success: false, reason: 'Power-up no longer available' }); return; }
-    if (gameState.powerUp.id !== powerUpId || gameState.powerUp.type !== type) { socket.emit('powerUpClaimResult', { success: false, reason: 'Invalid power-up' }); return; }
-    if (Date.now() > gameState.powerUp.expiresAt) { socket.emit('powerUpClaimResult', { success: false, reason: 'Power-up expired' }); return; }
+  socket.on('claimPowerUp', ({ powerUpId, type } = {}) => {
+    const roomCode = socketToRoom.get(socket.id);
+    const room = roomCode ? rooms.get(roomCode) : null;
+    if (!room) return;
 
-    gameState.powerUp.claimedBy = player.id;
-    applyPowerUp(player, type);
-    io.emit('powerUpClaimed', { playerId: player.id, playerName: player.name, colour: player.colour, type });
-    gameState.powerUp = null; if (gameState.powerUpTimer) { clearTimeout(gameState.powerUpTimer); gameState.powerUpTimer = null; }
+    const player = room.players[socket.id];
+    if (!player || !player.alive) return;
+
+    const pu = room.gameState.powerUp;
+    if (!pu || pu.claimedBy) {
+      socket.emit('powerUpClaimResult', { success: false, reason: 'Power-up no longer available' });
+      return;
+    }
+    if (pu.id !== powerUpId || pu.type !== type) {
+      socket.emit('powerUpClaimResult', { success: false, reason: 'Invalid power-up' });
+      return;
+    }
+    if (Date.now() > pu.expiresAt) {
+      socket.emit('powerUpClaimResult', { success: false, reason: 'Power-up expired' });
+      return;
+    }
+
+    pu.claimedBy = player.id;
+    applyPowerUp(room, player, type);
+    io.to(room.code).emit('powerUpClaimed', {
+      playerId: player.id,
+      playerName: player.name,
+      colour: player.colour,
+      type
+    });
+
+    room.gameState.powerUp = null;
+    if (room.gameState.powerUpTimer) {
+      clearTimeout(room.gameState.powerUpTimer);
+      room.gameState.powerUpTimer = null;
+    }
+    scheduleNextPowerUp(room, CONFIG.POWERUP_SPAWN_INTERVAL);
+    broadcastGameState(room);
     socket.emit('powerUpClaimResult', { success: true, type });
   });
 
   socket.on('simulateHit', () => {
-    const shooter = players[socket.id];
-    if (!shooter || !shooter.alive || gameState.status !== 'playing') return;
-    const enemies = Object.values(players).filter(p => p.alive && p.socketId !== shooter.socketId);
-    if (enemies.length === 0) { socket.emit('hitResult', { success: false, reason: 'No valid targets' }); return; }
+    const roomCode = socketToRoom.get(socket.id);
+    const room = roomCode ? rooms.get(roomCode) : null;
+    if (!room) return;
+
+    const shooter = room.players[socket.id];
+    if (!shooter || !shooter.alive || room.gameState.status !== 'playing') return;
+
+    const enemies = Object.values(room.players).filter(p => p.alive && p.socketId !== shooter.socketId);
+    if (enemies.length === 0) {
+      socket.emit('hitResult', { success: false, reason: 'No valid targets' });
+      return;
+    }
     const target = enemies[Math.floor(Math.random() * enemies.length)];
     let damage = CONFIG.DAMAGE_PER_HIT;
     if (shooter.powerUp?.type === 'DOUBLE') damage *= 2;
-    if (target.powerUp?.type === 'SHIELD') { socket.emit('hitResult', { success: true, blocked: true, targetId: target.id, simulated: true }); return; }
+    if (target.powerUp?.type === 'SHIELD') {
+      socket.emit('hitResult', { success: true, blocked: true, targetId: target.id, simulated: true });
+      io.to(target.socketId).emit('shieldBlocked', { from: shooter.name });
+      return;
+    }
     target.health = Math.max(0, target.health - damage);
-    socket.emit('hitResult', { success: true, targetId: target.id, targetName: target.name, damage, targetHealth: target.health, killed: target.health <= 0, simulated: true });
-    io.to(target.socketId).emit('playerHit', { damage, health: target.health, from: shooter.name, fromColour: shooter.colour, simulated: true });
-    if (target.health <= 0) handlePlayerDeath(target, shooter); else broadcastGameState();
+    socket.emit('hitResult', {
+      success: true,
+      targetId: target.id,
+      targetName: target.name,
+      damage,
+      targetHealth: target.health,
+      killed: target.health <= 0,
+      simulated: true
+    });
+    io.to(target.socketId).emit('playerHit', {
+      damage,
+      health: target.health,
+      from: shooter.name,
+      fromColour: shooter.colour,
+      simulated: true
+    });
+    if (target.health <= 0) {
+      handlePlayerDeath(room, target, shooter);
+    } else {
+      broadcastGameState(room);
+    }
   });
 
-  socket.on('playAgain', () => { if (gameState.status === 'ended') resetGame(); });
+  socket.on('playAgain', () => {
+    const roomCode = socketToRoom.get(socket.id);
+    const room = roomCode ? rooms.get(roomCode) : null;
+    if (room && room.gameState.status === 'ended') {
+      resetGame(room);
+    }
+  });
 
   socket.on('disconnect', () => {
-    const player = players[socket.id];
-    if (player) {
-      console.log(`[DISCONNECT] ${player.name} (${player.id})`);
-      delete playerIds[player.id];
-      delete players[socket.id];
-      io.emit('playerLeft', { id: player.id, name: player.name, colour: player.colour, playerCount: Object.keys(players).length });
-      broadcastGameState();
-      if (Object.keys(players).length === 0) {
-        resetToWaiting();
-      }
-    }
+    removePlayerFromCurrentRoom(socket, 'disconnect');
   });
 });
 
