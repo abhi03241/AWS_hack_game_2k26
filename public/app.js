@@ -89,6 +89,7 @@ const screens = {
 
 const els = {
   // Lobby
+  serverConnPill: document.getElementById('server-conn-pill'),
   lobbyForm: document.getElementById('lobby-form'),
   playerName: document.getElementById('player-name'),
   colourOptions: document.getElementById('colour-options'),
@@ -388,16 +389,34 @@ async function copyInviteLink() {
 /* ============================================
    LOBBY & ROOM MANAGEMENT
    ============================================ */
+function getBackendUrl() {
+  const host = location.hostname || '';
+  const isLocalOrRender = ['localhost', '127.0.0.1'].includes(host) || host.endsWith('.onrender.com');
+  return isLocalOrRender ? '' : 'https://aws-hack-game-2k26.onrender.com';
+}
+
+function setServerPill(state, text) {
+  if (!els.serverConnPill) return;
+  els.serverConnPill.className = `server-conn-pill ${state}`;
+  els.serverConnPill.textContent = text;
+}
+
 function ensureSocket() {
   if (!socket) {
     if (typeof io !== 'function') {
+      setServerPill('error', '● Socket.IO script failed to load');
       els.lobbyStatus.textContent = 'Socket.IO failed to load. Refresh the page.';
       els.lobbyStatus.className = 'status error';
       return null;
     }
-    const host = location.hostname || '';
-    const isLocalOrRender = ['localhost', '127.0.0.1'].includes(host) || host.endsWith('.onrender.com');
-    socket = isLocalOrRender ? io() : io('https://aws-hack-game-2k26.onrender.com');
+    const backendUrl = getBackendUrl();
+    setServerPill('waking', backendUrl ? '● Waking up Render server...' : '● Connecting to server...');
+    if (backendUrl && typeof fetch === 'function') {
+      fetch(`${backendUrl}/health`, { mode: 'cors' }).catch(() => {});
+    }
+    socket = backendUrl
+      ? io(backendUrl, { transports: ['polling', 'websocket'], reconnectionAttempts: Infinity, timeout: 45000 })
+      : io();
     setupSockets();
   }
   return socket;
@@ -589,6 +608,7 @@ function applyLobbyInfo(data) {
 }
 
 let joinTimeout = null;
+let pendingJoin = null;
 function clearJoinTimeout() {
   if (joinTimeout) {
     clearTimeout(joinTimeout);
@@ -611,16 +631,9 @@ function join(e) {
 
   localStorage.setItem('cs_name', name);
 
-  const armJoinTimeout = () => {
-    clearJoinTimeout();
-    joinTimeout = setTimeout(() => {
-      if (els.joinBtn.disabled) {
-        els.joinBtn.disabled = false;
-        els.lobbyStatus.textContent = 'No response from server. Make sure the latest server is running and try again.';
-        els.lobbyStatus.className = 'status error';
-      }
-    }, 6000);
-  };
+  let eventName = 'joinLobby';
+  let payload = { name, colour, roomCode: 'COMMON' };
+  let waitingLabel = 'Joining Common Server...';
 
   if (lobbyMode === 'custom' && customMode === 'join') {
     const code = els.roomCodeInput.value.trim().toUpperCase();
@@ -629,25 +642,37 @@ function join(e) {
       els.lobbyStatus.className = 'status error';
       return;
     }
-    els.joinBtn.disabled = true;
-    els.lobbyStatus.textContent = `Joining room ${code}...`;
-    els.lobbyStatus.className = 'status';
-    armJoinTimeout();
-    s.emit('joinLobby', { name, colour, roomCode: code });
-    return;
+    eventName = 'joinLobby';
+    payload = { name, colour, roomCode: code };
+    waitingLabel = `Joining room ${code}...`;
+  } else if (lobbyMode === 'custom' && customMode === 'create') {
+    eventName = 'createRoom';
+    payload = { name, colour };
+    waitingLabel = 'Creating custom room...';
   }
 
+  const timeoutMs = s.connected ? 12000 : 40000;
   els.joinBtn.disabled = true;
-  if (lobbyMode === 'custom' && customMode === 'create') {
-    els.lobbyStatus.textContent = 'Creating custom room...';
-    els.lobbyStatus.className = 'status';
-    armJoinTimeout();
-    s.emit('createRoom', { name, colour });
+  els.lobbyStatus.textContent = s.connected
+    ? waitingLabel
+    : 'Waking up game server (first load can take ~30s)...';
+  els.lobbyStatus.className = 'status';
+
+  clearJoinTimeout();
+  joinTimeout = setTimeout(() => {
+    if (els.joinBtn.disabled) {
+      pendingJoin = null;
+      els.joinBtn.disabled = false;
+      els.lobbyStatus.textContent = 'Server took too long to respond. Please check Render status and try again.';
+      els.lobbyStatus.className = 'status error';
+    }
+  }, timeoutMs);
+
+  if (s.connected) {
+    pendingJoin = null;
+    s.emit(eventName, payload);
   } else {
-    els.lobbyStatus.textContent = 'Joining Common Server...';
-    els.lobbyStatus.className = 'status';
-    armJoinTimeout();
-    s.emit('joinLobby', { name, colour, roomCode: 'COMMON' });
+    pendingJoin = { eventName, payload, waitingLabel };
   }
 }
 
@@ -657,8 +682,17 @@ function join(e) {
 function setupSockets() {
   socket.on('connect', () => {
     console.log('[WS] connected', socket.id);
+    setServerPill('online', '● Server Online');
     if (els.hudWsDot) els.hudWsDot.classList.remove('offline');
     if (els.stagingWsDot) els.stagingWsDot.classList.remove('offline');
+
+    if (pendingJoin) {
+      const action = pendingJoin;
+      pendingJoin = null;
+      els.lobbyStatus.textContent = action.waitingLabel;
+      socket.emit(action.eventName, action.payload);
+      return;
+    }
 
     if (wasDisconnected && myPlayerId && currentRoomCode) {
       wasDisconnected = false;
@@ -674,6 +708,11 @@ function setupSockets() {
     }
   });
 
+  socket.on('connect_error', err => {
+    console.warn('[WS] connect_error', err?.message || err);
+    setServerPill('waking', '● Waking up server... (~30s on first visit)');
+  });
+
   socket.on('lobbyInfo', applyLobbyInfo);
 
   socket.on('commonRoomInfo', common => {
@@ -684,6 +723,7 @@ function setupSockets() {
 
   socket.on('joinedLobby', d => {
     clearJoinTimeout();
+    pendingJoin = null;
     myPlayerId = d.playerId;
     myColour = d.colour;
     currentRoomCode = d.roomCode;
@@ -777,6 +817,7 @@ function setupSockets() {
 
   socket.on('joinError', d => {
     clearJoinTimeout();
+    pendingJoin = null;
     els.lobbyStatus.textContent = d.message;
     els.lobbyStatus.className = 'status error';
     els.joinBtn.disabled = false;
@@ -913,6 +954,7 @@ function setupSockets() {
   socket.on('disconnect', () => {
     console.log('[WS] disconnect');
     wasDisconnected = true;
+    setServerPill('error', '● Reconnecting to server...');
     if (els.hudWsDot) els.hudWsDot.classList.add('offline');
     if (els.stagingWsDot) els.stagingWsDot.classList.add('offline');
     els.lobbyStatus.textContent = 'Connection lost — reconnecting...';
