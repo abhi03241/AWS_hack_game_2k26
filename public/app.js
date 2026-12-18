@@ -19,29 +19,29 @@ const CONFIG = {
 };
 
 const COLOUR_PROFILES = {
-  red:    { label: 'Red',    css: '#ff3355', textOnSwatch: '#ffffff', hCenter: 0,   halfWidth: 16, minS: 0.40, minV: 0.28 },
-  orange: { label: 'Orange', css: '#ff7a00', textOnSwatch: '#000000', hCenter: 28,  halfWidth: 13, minS: 0.48, minV: 0.38 },
-  yellow: { label: 'Yellow', css: '#ffd600', textOnSwatch: '#000000', hCenter: 56,  halfWidth: 16, minS: 0.42, minV: 0.45 },
-  green:  { label: 'Green',  css: '#00e676', textOnSwatch: '#000000', hCenter: 120, halfWidth: 36, minS: 0.35, minV: 0.25 },
-  cyan:   { label: 'Cyan',   css: '#00e5ff', textOnSwatch: '#000000', hCenter: 180, halfWidth: 18, minS: 0.40, minV: 0.35 },
-  blue:   { label: 'Blue',   css: '#3b82f6', textOnSwatch: '#ffffff', hCenter: 228, halfWidth: 28, minS: 0.40, minV: 0.22 },
+  red: { label: 'Red', css: '#ff3355', textOnSwatch: '#ffffff', hCenter: 0, halfWidth: 16, minS: 0.40, minV: 0.28 },
+  orange: { label: 'Orange', css: '#ff7a00', textOnSwatch: '#000000', hCenter: 28, halfWidth: 13, minS: 0.48, minV: 0.38 },
+  yellow: { label: 'Yellow', css: '#ffd600', textOnSwatch: '#000000', hCenter: 56, halfWidth: 16, minS: 0.42, minV: 0.45 },
+  green: { label: 'Green', css: '#00e676', textOnSwatch: '#000000', hCenter: 120, halfWidth: 36, minS: 0.35, minV: 0.25 },
+  cyan: { label: 'Cyan', css: '#00e5ff', textOnSwatch: '#000000', hCenter: 180, halfWidth: 18, minS: 0.40, minV: 0.35 },
+  blue: { label: 'Blue', css: '#3b82f6', textOnSwatch: '#ffffff', hCenter: 228, halfWidth: 28, minS: 0.40, minV: 0.22 },
   purple: { label: 'Purple', css: '#a855f7', textOnSwatch: '#ffffff', hCenter: 278, halfWidth: 20, minS: 0.35, minV: 0.24 },
-  pink:   { label: 'Pink',   css: '#ff4db8', textOnSwatch: '#000000', hCenter: 322, halfWidth: 20, minS: 0.32, minV: 0.40 },
-  white:  { label: 'White',  css: '#f8fafc', textOnSwatch: '#000000', isWhite: true, maxS: 0.16, minV: 0.72 },
-  black:  { label: 'Black',  css: '#181b24', textOnSwatch: '#ffffff', isBlack: true, maxV: 0.17 }
+  pink: { label: 'Pink', css: '#ff4db8', textOnSwatch: '#000000', hCenter: 322, halfWidth: 20, minS: 0.32, minV: 0.40 },
+  white: { label: 'White', css: '#f8fafc', textOnSwatch: '#000000', isWhite: true, maxS: 0.16, minV: 0.72 },
+  black: { label: 'Black', css: '#181b24', textOnSwatch: '#ffffff', isBlack: true, maxV: 0.17 }
 };
 
 const DEFAULT_HSV = {
-  red:    { h: 0,   s: 0.78, v: 0.68, isWhite: false },
-  orange: { h: 28,  s: 0.85, v: 0.80, isWhite: false },
-  yellow: { h: 55,  s: 0.82, v: 0.85, isWhite: false },
-  green:  { h: 120, s: 0.72, v: 0.60, isWhite: false },
-  cyan:   { h: 180, s: 0.75, v: 0.75, isWhite: false },
-  blue:   { h: 228, s: 0.75, v: 0.60, isWhite: false },
+  red: { h: 0, s: 0.78, v: 0.68, isWhite: false },
+  orange: { h: 28, s: 0.85, v: 0.80, isWhite: false },
+  yellow: { h: 55, s: 0.82, v: 0.85, isWhite: false },
+  green: { h: 120, s: 0.72, v: 0.60, isWhite: false },
+  cyan: { h: 180, s: 0.75, v: 0.75, isWhite: false },
+  blue: { h: 228, s: 0.75, v: 0.60, isWhite: false },
   purple: { h: 278, s: 0.68, v: 0.62, isWhite: false },
-  pink:   { h: 322, s: 0.65, v: 0.75, isWhite: false },
-  white:  { h: 0,   s: 0.05, v: 0.92, isWhite: true },
-  black:  { h: 0,   s: 0.10, v: 0.10, isBlack: true }
+  pink: { h: 322, s: 0.65, v: 0.75, isWhite: false },
+  white: { h: 0, s: 0.05, v: 0.92, isWhite: true },
+  black: { h: 0, s: 0.10, v: 0.10, isBlack: true }
 };
 
 const CHROMATIC_COLOURS = Object.entries(COLOUR_PROFILES)
@@ -395,7 +395,9 @@ function ensureSocket() {
       els.lobbyStatus.className = 'status error';
       return null;
     }
-    socket = io();
+    const host = location.hostname || '';
+    const isLocalOrRender = ['localhost', '127.0.0.1'].includes(host) || host.endsWith('.onrender.com');
+    socket = isLocalOrRender ? io() : io('https://aws-hack-game-2k26.onrender.com');
     setupSockets();
   }
   return socket;
@@ -1016,10 +1018,10 @@ function requestLandscape() {
   }
   if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
     document.documentElement.requestFullscreen().then(() => {
-      if (screen.orientation?.lock) screen.orientation.lock('landscape').catch(() => {});
+      if (screen.orientation?.lock) screen.orientation.lock('landscape').catch(() => { });
       refresh();
-    }).catch(() => {});
-  } else if (screen.orientation?.lock) screen.orientation.lock('landscape').catch(() => {});
+    }).catch(() => { });
+  } else if (screen.orientation?.lock) screen.orientation.lock('landscape').catch(() => { });
 }
 
 function stopGameCameraOnly() {
@@ -1639,7 +1641,7 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       wl = await navigator.wakeLock.request('screen');
       wl.addEventListener('release', () => { wl = null; });
-    } catch {}
+    } catch { }
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && !wl) rwl();

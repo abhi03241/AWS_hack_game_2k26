@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
@@ -8,9 +9,12 @@
   <title>Colour Strike — AR Laser Tag</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+  <link
+    href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;600;700&display=swap"
+    rel="stylesheet">
   <link rel="stylesheet" href="style.css?v=4">
 </head>
+
 <body>
   <!-- LOBBY SCREEN -->
   <div id="screen-lobby" class="screen active">
@@ -19,13 +23,14 @@
       <div class="logo">
         <div class="logo-mark">
           <svg viewBox="0 0 100 100" aria-hidden="true">
-            <circle cx="50" cy="50" r="42" fill="none" stroke="url(#logoGrad)" stroke-width="4" stroke-dasharray="18 8"/>
-            <circle cx="50" cy="50" r="28" fill="none" stroke="#00e5ff" stroke-width="2" opacity="0.6"/>
-            <polygon points="50,20 76,68 24,68" fill="url(#logoGrad)" opacity="0.9"/>
+            <circle cx="50" cy="50" r="42" fill="none" stroke="url(#logoGrad)" stroke-width="4"
+              stroke-dasharray="18 8" />
+            <circle cx="50" cy="50" r="28" fill="none" stroke="#00e5ff" stroke-width="2" opacity="0.6" />
+            <polygon points="50,20 76,68 24,68" fill="url(#logoGrad)" opacity="0.9" />
             <defs>
               <linearGradient id="logoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#00e5ff"/>
-                <stop offset="100%" stop-color="#ff3366"/>
+                <stop offset="0%" stop-color="#00e5ff" />
+                <stop offset="100%" stop-color="#ff3366" />
               </linearGradient>
             </defs>
           </svg>
@@ -64,17 +69,20 @@
 
           <div id="join-room-fields" class="join-room-fields" style="display:none">
             <div class="room-code-row">
-              <input type="text" id="room-code-input" maxlength="6" placeholder="ENTER CODE (E.G. A7K9P2)" autocomplete="off" spellcheck="false">
+              <input type="text" id="room-code-input" maxlength="6" placeholder="ENTER CODE (E.G. A7K9P2)"
+                autocomplete="off" spellcheck="false">
               <button type="button" class="btn btn-secondary btn-check-room" id="check-room-btn">CHECK</button>
             </div>
-            <div id="room-lookup-status" class="room-lookup-status">Enter a 6-character room code from your friend.</div>
+            <div id="room-lookup-status" class="room-lookup-status">Enter a 6-character room code from your friend.
+            </div>
           </div>
         </div>
 
         <form id="lobby-form">
           <div class="input-group">
             <label for="player-name">CALLSIGN</label>
-            <input type="text" id="player-name" maxlength="16" placeholder="ENTER YOUR NAME" required autocomplete="off">
+            <input type="text" id="player-name" maxlength="16" placeholder="ENTER YOUR NAME" required
+              autocomplete="off">
           </div>
 
           <div class="input-group">
@@ -242,8 +250,10 @@
           <button type="button" class="btn btn-hud-icon" id="players-toggle-btn" title="Toggle Players">
             👥 <span id="players-count-badge">0</span>
           </button>
-          <button type="button" class="btn btn-hud-icon" id="simulate-hit-btn" title="Simulate Hit (Test Mode)">🎯</button>
-          <button type="button" class="btn btn-hud-icon" id="sensitivity-btn" title="Cycle crosshair colour sensitivity">◎</button>
+          <button type="button" class="btn btn-hud-icon" id="simulate-hit-btn"
+            title="Simulate Hit (Test Mode)">🎯</button>
+          <button type="button" class="btn btn-hud-icon" id="sensitivity-btn"
+            title="Cycle crosshair colour sensitivity">◎</button>
           <button type="button" class="btn btn-hud-icon" id="debug-toggle" title="Debug Overlay">⚙</button>
         </div>
       </div>
@@ -375,7 +385,13 @@
       <div class="table-wrap">
         <table class="leaderboard" id="leaderboard">
           <thead>
-            <tr><th>RANK</th><th>PLAYER</th><th>KILLS</th><th>DEATHS</th><th>SCORE</th></tr>
+            <tr>
+              <th>RANK</th>
+              <th>PLAYER</th>
+              <th>KILLS</th>
+              <th>DEATHS</th>
+              <th>SCORE</th>
+            </tr>
           </thead>
           <tbody></tbody>
         </table>
@@ -390,8 +406,9 @@
   <!-- Audio Context Unlock -->
   <button class="audio-unlock" id="audio-unlock" style="display:none">🔊 Tap to enable audio</button>
 
-  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
   <script src="audio.js?v=4"></script>
   <script src="app.js?v=4"></script>
 </body>
+
 </html>
