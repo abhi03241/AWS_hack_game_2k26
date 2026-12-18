@@ -2,6 +2,9 @@
 
 **Colour Strike** is a real-time, mobile-first multiplayer **AR Laser Tag** web game built with Node.js, Express, Socket.IO, HTML5 Canvas computer vision, and WebAudio synthesis. Players wear differently coloured T-shirts, open the web app on their phones, and tag opponents in the real world by aiming their camera crosshair at an opponent's shirt colour and tapping **FIRE**.
 
+- **Play Live (Frontend on Vercel)**: https://aws-hack-game-2k26.vercel.app/
+- **Game Server (Backend on Render)**: https://aws-hack-game-2k26.onrender.com *(free tier may take ~30s to wake up on first visit)*
+
 > Looking for a quick walkthrough for hosting a match with friends or cousins? See **[GUIDE.md](./GUIDE.md)**.
 
 ---
@@ -124,6 +127,10 @@ Share the generated `https://xxxx.ngrok-free.app` URL with everyone.
 - **Start Command**: `npm start`
 - **Port**: Reads `process.env.PORT || 3000` automatically and provides HTTPS out of the box.
 
+#### Option C: Split Deployment (Vercel Frontend + Render Backend)
+- `vercel.json` configures Vercel (`outputDirectory: "public"`, `buildCommand: ""`) to serve the static frontend over HTTPS at `https://aws-hack-game-2k26.vercel.app/`.
+- `public/app.js` automatically connects Socket.IO to `https://aws-hack-game-2k26.onrender.com` when hosted off `localhost` / `*.onrender.com`, and wakes up the Render server via `/health` on load.
+
 ### Git Workflow Commands
 ```bash
 git status
@@ -162,6 +169,7 @@ git push
 GameForAWS/
 ├── package.json          # Dependencies (express, socket.io, uuid) & npm scripts
 ├── server.js             # Express static server (/health) + room-scoped Socket.IO game engine
+├── vercel.json           # Vercel static output configuration (serves public/)
 ├── README.md             # Technical overview, rules, commands, and limitations
 ├── GUIDE.md              # Step-by-step guide for players & room hosts
 └── public/
