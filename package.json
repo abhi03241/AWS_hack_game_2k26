@@ -1,5 +1,5 @@
 {
-  "name": "qr-strike",
+  "name": "colour-strike",
   "version": "1.0.0",
   "description": "Multiplayer AR Laser Tag Game - QR Strike",
   "main": "server.js",
