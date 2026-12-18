@@ -61,6 +61,7 @@ function broadcastGameState() {
       health: p.health,
       alive: p.alive,
       score: p.score,
+      kills: p.kills,
       powerUp: p.powerUp
     }))
   };
@@ -219,7 +220,7 @@ io.on('connection', (socket) => {
 
   socket.emit('gameState', {
     status: gameState.status, winningTeam: gameState.winningTeam, winnerId: gameState.winnerId,
-    players: Object.values(players).map(p => ({ id: p.id, name: p.name, colour: p.colour, health: p.health, alive: p.alive, score: p.score, powerUp: p.powerUp }))
+    players: Object.values(players).map(p => ({ id: p.id, name: p.name, colour: p.colour, health: p.health, alive: p.alive, score: p.score, kills: p.kills, powerUp: p.powerUp }))
   });
 
   if (gameState.powerUp && !gameState.powerUp.claimedBy) {

@@ -101,14 +101,19 @@ function toast(msg) { const t=document.createElement('div'); t.textContent=msg; 
 const toastStyle=document.createElement('style'); toastStyle.textContent='@keyframes toastIn{from{opacity:0;transform:translateX(-50%) translateY(-20px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}@keyframes toastOut{to{opacity:0;transform:translateX(-50%) translateY(-20px)}}'; document.head.appendChild(toastStyle);
 
 async function startCam(el, mode='environment') { try { const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:mode,width:{ideal:1280},height:{ideal:720}},audio:false}); el.srcObject=s; await el.play(); return s; } catch(e){ console.error(e); els.lobbyStatus.textContent='Camera denied'; els.lobbyStatus.className='status error'; throw e; } }
-function setupC(v, o, d) { const r=()=>{const w=v.videoWidth||innerWidth,h=v.videoHeight||innerHeight;o.width=w;o.height=h;if(d){d.width=120;d.height=120;}}; v.addEventListener('loadedmetadata',r); v.addEventListener('resize',r); return{o:o.getContext('2d'),d:d?.getContext('2d')}; }
+function setupC(v, o, d) {
+  const r=()=>{const w=v.videoWidth||innerWidth,h=v.videoHeight||innerHeight;o.width=w;o.height=h;if(d){d.width=120;d.height=120;}};
+  r();
+  v.addEventListener('loadedmetadata',r); v.addEventListener('resize',r);
+  return{o:o.getContext('2d',{willReadFrequently:true}),d:d?.getContext('2d')};
+}
 
 function initLobby() { Object.entries(COLOUR_PROFILES).forEach(([k,p])=>{ const b=document.createElement('button'); b.type='button'; b.className='colour-btn'; b.dataset.colour=k; b.style.setProperty('--c',p.css); b.innerHTML='<span class="check">✓</span>'; b.addEventListener('click',()=>selectColour(k)); els.colourOptions.appendChild(b); }); els.lobbyForm.addEventListener('submit',join); els.calBackBtn.addEventListener('click',()=>showScreen('lobby')); els.recalibrateBtn.addEventListener('click',()=>{els.calibrateConfirmBtn.disabled=true;}); els.calibrateConfirmBtn.addEventListener('click',confirmCal); }
 function selectColour(c) { document.querySelectorAll('.colour-btn').forEach(b=>b.classList.remove('selected')); const b=document.querySelector(`[data-colour="${c}"]`); if(b&&!b.classList.contains('disabled')){b.classList.add('selected');els.selectedColour.value=c;myColour=c;}}
-async function join(e) { e.preventDefault(); const n=els.playerName.value.trim()||'Player', c=els.selectedColour.value; if(!c){els.lobbyStatus.textContent='Pick colour';els.lobbyStatus.className='status error';return;} els.joinBtn.disabled=true; els.lobbyStatus.textContent='Connecting...'; els.lobbyStatus.className='status'; if(!socket){ socket=io({transports:['websocket','polling']}); setupSockets(); } socket.emit('joinLobby',{name:n,colour:c}); }
+async function join(e) { e.preventDefault(); const n=els.playerName.value.trim()||'Player', c=els.selectedColour.value; if(!c){els.lobbyStatus.textContent='Pick colour';els.lobbyStatus.className='status error';return;} els.joinBtn.disabled=true; els.lobbyStatus.textContent='Connecting...'; els.lobbyStatus.className='status'; if(!socket){ socket=io(); setupSockets(); } socket.emit('joinLobby',{name:n,colour:c}); }
 function setupSockets() {
   socket.on('connect',()=>console.log('[WS] connected',socket.id));
-  socket.on('joinedLobby',d=>{ myPlayerId=d.playerId; myColour=d.colour; els.lobbyStatus.textContent='Joined! Calibrate...'; els.lobbyStatus.className='status success'; showScreen('calibrate'); els.calTeamBadge.textContent=myColour.toUpperCase(); els.calTeamBadge.style.borderColor=COLOUR_PROFILES[myColour].css; startCalCam(); });
+  socket.on('joinedLobby',d=>{ myPlayerId=d.playerId; myColour=d.colour; els.lobbyStatus.textContent='Joined! Starting...'; els.lobbyStatus.className='status success'; startGame(); });
   socket.on('joinError',d=>{els.lobbyStatus.textContent=d.message;els.lobbyStatus.className='status error';els.joinBtn.disabled=false;});
   socket.on('gameState',updateState);
   socket.on('playerHit',d=>{flashDamage();shakeScreen();vibrate([50,30,50]);updateHealth(d.health);AudioEngine.playHit();});
@@ -139,8 +144,26 @@ function updateCalSwatch(h){const rgb=hsvToRgb(h.h,h.s,h.v);els.calSwatch.style.
 function updateCalMatch(p){els.calMatchFill.style.width=`${Math.min(100,p)}%`;els.calMatchText.textContent=`${p}%`;els.calMatchFill.style.background=p>=threshold?'linear-gradient(90deg,#0f8,#0ff)':'linear-gradient(90deg,#f36,#fd0)';els.calibrateConfirmBtn.disabled=p<threshold;}
 function confirmCal() { const img=els.calOverlay.getContext('2d').getImageData(0,0,els.calOverlay.width,els.calOverlay.height); const avg=averageHSV(img,CONFIG.SAMPLE_SIZE); if(avg){myCalibratedHSV=avg;socket.emit('calibrate',{playerId:myPlayerId,hsv:avg,colour:myColour});if(calAF)cancelAnimationFrame(calAF);if(calStream)calStream.getTracks().forEach(t=>t.stop());startGame();} }
 
-let gameStream=null;
-async function startGame() { showScreen('game'); try{ gameStream=await startCam(els.gameVideo); const {o,d}=setupC(els.gameVideo,els.gameOverlay,els.debugSample); ctx=o; debugCtx=d; lastFrameTime=0; detectionFrame=requestAnimationFrame(detectLoop); animationFrame=requestAnimationFrame(renderLoop); setupGameEvents(); AudioEngine.playGameStart(); }catch(e){console.error(e);} }
+let gameStream=null, gameRunning=false, gameEventsBound=false;
+async function startGame() {
+  if(gameRunning) return;
+  gameRunning=true;
+  showScreen('game');
+  try {
+    gameStream=await startCam(els.gameVideo);
+    const {o,d}=setupC(els.gameVideo,els.gameOverlay,els.debugSample);
+    ctx=o; debugCtx=d; lastFrameTime=0;
+    detectionFrame=requestAnimationFrame(detectLoop);
+    animationFrame=requestAnimationFrame(renderLoop);
+    if(!gameEventsBound){ gameEventsBound=true; setupGameEvents(); }
+    AudioEngine.playGameStart();
+  } catch(e) {
+    console.error(e);
+    gameRunning=false;
+    toast('Camera error: '+e.name);
+    els.lobbyStatus.textContent='Camera error: '+e.name; els.lobbyStatus.className='status error';
+  }
+}
 function setupGameEvents() {
   els.fireBtn.addEventListener('pointerdown',fire); els.fireBtn.addEventListener('click',e=>e.preventDefault());
   let t=null; els.fireBtn.addEventListener('pointerdown',()=>{t=setTimeout(()=>{if(myState.ammo<CONFIG.MAX_AMMO&&!myState.reloading){socket.emit('reload');AudioEngine.playReloadStart();}},500);}); els.fireBtn.addEventListener('pointerup',()=>clearTimeout(t)); els.fireBtn.addEventListener('pointerleave',()=>clearTimeout(t));
@@ -161,19 +184,29 @@ function renderLoop() {
 }
 
 const detectInterval = 1000/CONFIG.DETECTION_FPS;
+const statusStrip=document.createElement('div');
+statusStrip.id='status-strip';
+statusStrip.style.cssText='position:fixed;left:8px;top:calc(env(safe-area-inset-top) + 4px);z-index:30;font:11px monospace;background:rgba(0,0,0,.6);color:#0ff;padding:3px 6px;pointer-events:none;display:none';
+document.body.appendChild(statusStrip);
+
 function detectLoop(now) {
   if(now - lastFrameTime >= detectInterval && els.gameVideo.readyState>=2) {
     lastFrameTime = now;
-    const img = ctx.getImageData(0,0,els.gameOverlay.width,els.gameOverlay.height);
-    if(debugMode) updateDebug(img);
-    const det = detectColour(img, CONFIG.SAMPLE_SIZE, tolerance);
-    detectionHistory.push(det.colour); if(detectionHistory.length>CONFIG.SMOOTH_FRAMES)detectionHistory.shift();
-    const smoothed = detectionHistory.reduce((a,b)=>a===b?a:null, detectionHistory[0]);
-    if(smoothed) {
-      const target = Object.values(players).find(p=>p.colour===smoothed&&p.alive&&p.id!==myPlayerId);
-      if(target) { currentTarget = target; updateCrosshairTarget(target); }
-      else { currentTarget = null; clearCrosshairTarget(); }
-    } else { currentTarget = null; clearCrosshairTarget(); }
+    const S=CONFIG.SAMPLE_SIZE, w=els.gameOverlay.width, h=els.gameOverlay.height;
+    if(w>=S && h>=S) {
+      const img = ctx.getImageData((w>>1)-(S>>1),(h>>1)-(S>>1),S,S);
+      if(debugMode) updateDebug(img);
+      const det = detectColour(img, S, tolerance);
+      detectionHistory.push(det.colour); if(detectionHistory.length>CONFIG.SMOOTH_FRAMES)detectionHistory.shift();
+      const smoothed = detectionHistory.reduce((a,b)=>a===b?a:null, detectionHistory[0]);
+      if(smoothed) {
+        const target = Object.values(players).find(p=>p.colour===smoothed&&p.alive&&p.id!==myPlayerId);
+        if(target) { currentTarget = target; updateCrosshairTarget(target); }
+        else { currentTarget = null; clearCrosshairTarget(); }
+      } else { currentTarget = null; clearCrosshairTarget(); }
+      statusStrip.style.display = screens.game.classList.contains('active') ? 'block' : 'none';
+      statusStrip.textContent = `WS:${socket&&socket.connected?'ok':'DOWN'} | ${myColour} | players:${Object.keys(players).length} | seeing:${det.colour||'-'} ${det.bestPct||0}% | target:${currentTarget?currentTarget.name:'-'}`;
+    }
   }
   detectionFrame = requestAnimationFrame(detectLoop);
 }
@@ -186,12 +219,30 @@ function hideTargetLabel() { const l=document.getElementById('target-label'); if
 
 function fire() {
   const now=Date.now(); if(now-myState.lastShot<CONFIG.FIRE_RATE)return; if(myState.ammo<=0||myState.reloading||!myState.alive)return; if(gameState.status!=='playing')return;
-  myState.lastShot=now; myState.ammo--; flashMuzzle(); AudioEngine.playShoot(); updateAmmo(myState.ammo);
-  if(currentTarget) socket.emit('fire',{targetPlayerId:currentTarget.id}); else socket.emit('fire',{targetPlayerId:null});
+  myState.lastShot=now; myState.ammo--;
+  socket.emit('fire',{targetPlayerId:currentTarget?currentTarget.id:null});
+  try{ flashMuzzle(); }catch(e){console.error(e);}
+  try{ AudioEngine.playShoot(); }catch(e){console.error(e);}
+  updateAmmo(myState.ammo);
 }
 
-function updateState(s) { gameState.status=s.status; gameState.winner=s.winningTeam; s.players.forEach(p=>{ if(!players[p.id])players[p.id]={}; Object.assign(players[p.id],p); if(p.id===myPlayerId){myState.health=p.health;myState.alive=p.alive;myState.powerUp=p.powerUp;updateHealth(p.health);updatePowerUI(p.powerUp);} }); renderScore(s); renderPlayerList(s); if(s.status==='playing'&&!screens.game.classList.contains('active'))startGame(); }
-function renderScore(s) { ['red','green','blue','white'].forEach(c=>{const ps=s.players.filter(p=>p.colour===c); if(!ps.length)return; const sc=ps.reduce((a,b)=>a+b.score,0); const d=document.createElement('div'); d.className=`team-score ${c}`; d.innerHTML=`<span class="team-dot"></span><span>${sc}</span>`; els.scorePanel.appendChild(d); }); }
+function updateState(s) {
+  gameState.status=s.status; gameState.winner=s.winningTeam;
+  players={};
+  s.players.forEach(p=>{
+    players[p.id]=Object.assign({},p);
+    if(p.id===myPlayerId){myState.health=p.health;myState.alive=p.alive;myState.powerUp=p.powerUp;updateHealth(p.health);updatePowerUI(p.powerUp);}
+  });
+  renderScore(s); renderPlayerList(s);
+}
+function renderScore(s) {
+  els.scorePanel.innerHTML='';
+  [...s.players].sort((a,b)=>(b.kills||0)-(a.kills||0)).slice(0,4).forEach(p=>{
+    const d=document.createElement('div'); d.className='team-score';
+    d.innerHTML=`<span class="team-dot" style="background:${COLOUR_PROFILES[p.colour]?.css}"></span><span>${p.kills||0}/${CONFIG.WIN_SCORE}</span>`;
+    els.scorePanel.appendChild(d);
+  });
+}
 function renderPlayerList(s) { if(!els.playerList)return; els.playerList.innerHTML=''; s.players.forEach(p=>{ const d=document.createElement('div'); d.style.cssText='display:flex;align-items:center;gap:8px;padding:4px 8px;background:rgba(255,255,255,0.05);border-radius:6px;margin-bottom:4px;font-size:0.8rem;'; d.innerHTML=`<span style="width:10px;height:10px;border-radius:50%;background:${COLOUR_PROFILES[p.colour]?.css}"></span><span>${p.name}</span><span style="margin-left:auto;color:${p.alive?'#0f8':'#f36'}">${p.alive?p.health:'DEAD'}</span>`; els.playerList.appendChild(d); }); }
 function updateHealth(h) { myState.health=h; const p=Math.max(0,h/CONFIG.MAX_HEALTH*100); els.healthBar.style.width=`${p}%`; els.healthValue.textContent=h; els.healthBar.classList.toggle('low',h<=30); }
 function updateAmmo(a) { myState.ammo=a; els.ammoBar.style.width=`${a/CONFIG.MAX_AMMO*100}%`; els.ammoCount.textContent=a; els.ammoCount.classList.toggle('low',a<=5); }
@@ -202,7 +253,7 @@ const hitStyle=document.createElement('style');hitStyle.textContent='@keyframes 
 function showPU(d){gameState.powerUp=d;powerUpClaimed=false;els.powerupSlot.innerHTML=`<div class="powerup-active"><span class="powerup-icon">${d.type==='DOUBLE'?'⚡':'🛡'}</span><span class="powerup-name">${d.type==='DOUBLE'?'DOUBLE DMG':'SHIELD'}</span><span class="powerup-timer" id="pu-timer">${Math.ceil((d.expiresAt-Date.now())/1000)}s</span></div>`;els.claimPowerupBtn.style.display='block';const te=document.getElementById('pu-timer');const ti=setInterval(()=>{const r=Math.ceil((d.expiresAt-Date.now())/1000);if(te&&r>0)te.textContent=`${r}s`;else clearInterval(ti);},1000);}
 function activatePU(t,dur){myState.powerUp={type:t,expiresAt:Date.now()+dur};updatePowerUI(myState.powerUp);AudioEngine.playPowerUp(t);}
 function updatePowerUI(p){if(!p){els.powerupSlot.innerHTML='<span class="powerup-empty">NONE</span>';return;}const r=Math.ceil((p.expiresAt-Date.now())/1000);els.powerupSlot.innerHTML=`<div class="powerup-active"><span class="powerup-icon">${p.type==='DOUBLE'?'⚡':'🛡'}</span><span class="powerup-name">${p.type==='DOUBLE'?'DOUBLE DMG':'SHIELD'}</span><span class="powerup-timer">${r}s</span></div>`;}
-function showResults(d){if(animationFrame)cancelAnimationFrame(animationFrame);if(detectionFrame)cancelAnimationFrame(detectionFrame);if(gameStream)gameStream.getTracks().forEach(t=>t.stop());const w=d.winningTeam===myColour;els.winnerText.textContent=w?'VICTORY':'DEFEAT';els.winnerBanner.className='winner-banner '+(w?'win':'lose');w?AudioEngine.playVictory():AudioEngine.playDefeat();els.leaderboard.innerHTML='';[...d.players].sort((a,b)=>b.score-a.score).forEach((p,i)=>{const tr=document.createElement('tr');if(p.colour===d.winningTeam)tr.classList.add('winner');tr.innerHTML=`<td class="rank">${i+1}</td><td class="player-name">${p.name}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.score}</td>`;els.leaderboard.appendChild(tr);});showScreen('results');}
+function showResults(d){const w=d.winnerId===myPlayerId;els.winnerText.textContent=w?'VICTORY':'DEFEAT';els.winnerBanner.className='winner-banner '+(w?'win':'lose');w?AudioEngine.playVictory():AudioEngine.playDefeat();els.leaderboard.innerHTML='';[...d.players].sort((a,b)=>b.score-a.score).forEach((p,i)=>{const tr=document.createElement('tr');if(p.id===d.winnerId)tr.classList.add('winner');tr.innerHTML=`<td class="rank">${i+1}</td><td class="player-name">${p.name}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.score}</td>`;els.leaderboard.appendChild(tr);});showScreen('results');}
 function updateDebug(img){const w=els.gameOverlay.width,h=els.gameOverlay.height,s=CONFIG.SAMPLE_SIZE,cx=w>>1,cy=h>>1,hs=s>>1;debugCtx.drawImage(els.gameOverlay,cx-hs,cy-hs,s,s,0,0,120,120);debugCtx.strokeStyle='#0ff';debugCtx.lineWidth=2;debugCtx.strokeRect(59,59,2,2);const det=detectColour(img,s,tolerance);els.debugDetected.textContent=det.colour?det.colour.toUpperCase():'NONE';els.debugDetected.style.color=det.colour?COLOUR_PROFILES[det.colour]?.css:'var(--muted)';els.debugMatches.innerHTML='';Object.entries(det.percentages).forEach(([c,p])=>{const b=c===det.colour&&p>=threshold;const d=document.createElement('div');d.className='debug-match'+(b?' best':'');d.innerHTML=`<span class="colour-name" style="color:${COLOUR_PROFILES[c]?.css}">${c}</span><span class="match-pct">${p}%</span>`;els.debugMatches.appendChild(d);});}
 function hsvToRgb(h,s,v){const c=v*s,x=c*(1-Math.abs((h/60)%2-1)),m=v-c;let r=0,g=0,b=0;if(h<60){r=c;g=x;}else if(h<120){r=x;g=c;}else if(h<180){g=c;b=x;}else if(h<240){g=x;b=c;}else if(h<300){r=x;b=c;}else{r=c;b=x;}return{r:Math.round((r+m)*255),g:Math.round((g+m)*255),b:Math.round((b+m)*255)};}
 
